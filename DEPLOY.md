@@ -4,7 +4,7 @@ Backend ini berjalan sebagai fungsi serverless di **Vercel**, dengan database **
 Frontend boleh di proyek Vercel lain; keduanya tidak bentrok.
 
 ```
-Frontend (Vercel) --HTTPS--> Backend (Vercel, folder api/) --> Turso (database)
+Frontend (Vercel) --HTTPS--> Backend (Vercel, file index.js) --> Turso (database)
 ```
 
 Catatan harga dan batas paket gratis sering berubah; cek halaman resmi Vercel dan Turso sebelum memakai.
@@ -80,8 +80,8 @@ Untuk memindahkan data lokal yang sudah ada ke Turso, hubungi pengembang (perlu 
 ## 6. Hal yang perlu diketahui
 
 - **Pengingat jadwal setor** dijalankan Vercel Cron setiap hari pukul 10:00 UTC (17:00 WIB), lewat `GET /api/cron/pengingat`.
-  Paket Hobby Vercel hanya mengizinkan cron sekali sehari dan waktunya bisa meleset dalam satu jam. Fungsi dibatasi 60 detik,
-  jadi dengan jeda `WA_DELAY_MS=500` kira-kira maksimal 100 penerima per hari. Untuk lebih banyak, naikkan paket atau kirim lewat fitur
+  Paket Hobby Vercel hanya mengizinkan cron sekali sehari dan waktunya bisa meleset dalam satu jam. Fungsi punya batas waktu eksekusi sesuai paket Vercel (cek di dokumentasi Vercel),
+  jadi jumlah penerima per hari terbatas (dengan jeda `WA_DELAY_MS=500` perkirakan puluhan hingga sekitar 100). Untuk lebih banyak, naikkan paket atau kirim lewat fitur
   pesan massal Fonnte.
   Cara uji manual: `curl -H "Authorization: Bearer CRON_SECRET" https://ALAMAT-BACKEND/api/cron/pengingat`.
 - **Batas percobaan login** dihitung per instance fungsi, jadi kurang ketat dibanding server tunggal. Gunakan sandi kuat.

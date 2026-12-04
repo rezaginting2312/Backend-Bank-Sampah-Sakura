@@ -1,4 +1,5 @@
-const PDFDocument = require('pdfkit');
+// Versi standalone membawa font bawaan (AFM) di dalam paketnya, sehingga aman di hosting serverless yang tidak menyertakan file data pdfkit
+const PDFDocument = require('pdfkit/js/pdfkit.standalone.js');
 const { getSaldo } = require('./saldo');
 
 const rupiah = (n) => `Rp ${Number(n).toLocaleString('id-ID')}`;

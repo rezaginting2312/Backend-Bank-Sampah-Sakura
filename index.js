@@ -1,12 +1,12 @@
 /**
- * Pintu masuk Vercel (serverless). Express dipakai sebagai handler fungsi.
+ * Pintu masuk Vercel (serverless); Vercel mencari file index.js di akar proyek. Express dipakai sebagai handler fungsi.
  * Database wajib Turso (TURSO_DATABASE_URL), karena disk Vercel tidak permanen.
  * Pengingat WhatsApp dijalankan oleh Vercel Cron lewat GET /api/cron/pengingat (lihat vercel.json).
  */
-const config = require('../src/config');
-const { openDb } = require('../src/db');
-const { seed } = require('../src/seed');
-const { createApp } = require('../src/createApp');
+const config = require('./src/config');
+const { openDb } = require('./src/db');
+const { seed } = require('./src/seed');
+const { createApp } = require('./src/createApp');
 
 let appPromise = null;
 

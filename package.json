@@ -2,7 +2,7 @@
   "name": "bank-sampah-sakura-backend",
   "version": "1.0.0",
   "description": "Backend REST API Bank Sampah Sakura RW 05 Srengseng Sawah",
-  "main": "api/index.js",
+  "main": "index.js",
   "scripts": {
     "start": "node src/start.js",
     "dev": "node --watch src/start.js",
