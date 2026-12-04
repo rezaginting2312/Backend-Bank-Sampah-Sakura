@@ -120,8 +120,3 @@ Catatan:
   Cara uji: isi `jadwal_hari` dengan nama hari esok, `pengingat_jam` dengan jam yang sudah lewat, centang pengingat di
   akun uji; server mengeceknya tiap 10 menit.
 
-## Hal yang perlu kamu putuskan / lengkapi
-
-1. **Notifikasi WhatsApp** aktif sungguhan hanya bila `WA_PROVIDER=fonnte` dan `FONNTE_TOKEN` diisi (lihat bagian *Notifikasi WhatsApp*). Tanpa itu, pesan hanya dicetak di terminal.
-2. **Harga** sudah memakai Daftar Harga RW 005 Tahun 2025 (32 jenis). Contoh & syarat tiap jenis masih kosong; isi lewat `PUT /api/pengurus/harga/:id` bila perlu. Jadwal setor dan minimal tarik (Rp10.000) masih placeholder: ubah lewat `PUT /api/pengurus/pengaturan`.
-3. **Landing page**: isi lewat `PUT /api/pengurus/pengaturan` kunci `tempat`, `peta_url`, `website`, `tahun_mulai` (mis. `"2024"`). Angka di `/api/public/statistik` dihitung dari data nyata, jadi akan kecil/nol sampai ada setoran.
