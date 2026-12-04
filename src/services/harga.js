@@ -20,7 +20,7 @@ function formatJenis(w) {
   };
 }
 
-function listJenis(db, { termasukNonaktif = false, kategori = null } = {}) {
+async function listJenis(db, { termasukNonaktif = false, kategori = null } = {}) {
   const where = [];
   const args = [];
   if (!termasukNonaktif) where.push('aktif = 1');
@@ -28,16 +28,16 @@ function listJenis(db, { termasukNonaktif = false, kategori = null } = {}) {
     where.push('kategori = ?');
     args.push(kategori);
   }
-  const rows = db
+  const rows = await db
     .prepare(`SELECT * FROM waste_types ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY urutan, id`)
     .all(...args);
   return rows.map(formatJenis);
 }
 
 /** Keterangan per kategori (kolom "Contoh" dan "Syarat" di tabel Rincian) yang diisi pengurus. */
-function getKategoriInfo(db) {
+async function getKategoriInfo(db) {
   const info = {};
-  for (const r of db.prepare('SELECT nama, contoh, syarat, harga_tampil FROM waste_categories').all()) {
+  for (const r of await db.prepare('SELECT nama, contoh, syarat, harga_tampil FROM waste_categories').all()) {
     info[r.nama] = { contoh: r.contoh, syarat: r.syarat, harga_tampil: r.harga_tampil };
   }
   return info;

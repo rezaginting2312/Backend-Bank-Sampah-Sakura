@@ -39,7 +39,7 @@ async function api(method, path, { token, body } = {}) {
 }
 
 before(async () => {
-  mock = http.createServer((req, res) => {
+  mock = http.createServer(async (req, res) => {
     let raw = '';
     req.on('data', (c) => (raw += c));
     req.on('end', () => {
@@ -63,7 +63,7 @@ before(async () => {
   const { openDb } = require('../src/db');
   const { createApp } = require('../src/app');
   const { seed } = require('../src/seed');
-  db = openDb(':memory:');
+  db = await openDb(':memory:');
   await seed(db);
   server = createApp(db).listen(0);
   base = `http://127.0.0.1:${server.address().port}`;
@@ -106,7 +106,7 @@ test('kirim: gagal bila Fonnte membalas status false', async () => {
 });
 
 test('setoran dicatat -> nasabah dikabari; mati bila notifikasi setoran dimatikan', async () => {
-  const jenis = db.prepare("SELECT id FROM waste_types WHERE nama = 'Gelas bersih'").get().id;
+  const jenis = (await db.prepare("SELECT id FROM waste_types WHERE nama = 'Gelas bersih'").get()).id;
   const setor = (berat) =>
     api('POST', '/api/pengurus/setoran', {
       token: pengurusToken,
@@ -201,7 +201,7 @@ test('tes-notifikasi: terkirim, dan error gateway tampil sebagai 502', async () 
 
 test('kegagalan gateway tidak menggagalkan setoran', async () => {
   nextReply = { status: false, reason: 'device disconnected' };
-  const jenis = db.prepare("SELECT id FROM waste_types WHERE nama = 'Kardus'").get().id;
+  const jenis = (await db.prepare("SELECT id FROM waste_types WHERE nama = 'Kardus'").get()).id;
   const r = await api('POST', '/api/pengurus/setoran', {
     token: pengurusToken,
     body: { nasabah_id: nasabah.id, items: [{ jenis_id: jenis, berat_kg: 2 }] },

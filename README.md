@@ -1,8 +1,8 @@
 # Backend Bank Sampah Sakura
 
 REST API untuk aplikasi Bank Sampah Sakura RW 05 Srengseng Sawah.
-Stack: **Node.js 22.5+ (flag `--experimental-sqlite` sudah ada di skrip npm; tidak perlu diatur manual) · Express · SQLite (`node:sqlite` bawaan Node) · JWT**.
-Tidak perlu install database terpisah.
+Stack: **Node.js 20+ · Express · SQLite lewat libSQL (file lokal saat pengembangan, Turso saat online) · JWT**.
+Saat dijalankan lokal tidak perlu install database terpisah.
 
 ## Menjalankan
 
@@ -20,7 +20,7 @@ Saat pertama jalan, server otomatis membuat tabel, 32 jenis sampah dengan harga 
 
 Akun demo (`seed:demo`): nasabah `081211110001` / `nasabah123`.
 
-
+> Mau dipasang online (Vercel + Turso)? Lihat **DEPLOY.md**.
 
 ## Format respons
 
@@ -116,7 +116,12 @@ Catatan:
 - Permintaan kode reset dibatasi satu kali per menit per akun.
 - **Pengingat jadwal setor**: dikirim sekali pada `pengingat_jam` (bawaan 17:00 WIB) di hari sebelum hari setor pada
   `jadwal_hari` (mis. `Sabtu` atau `Sabtu dan Minggu`), hanya ke nasabah aktif yang mencentang pengingat di Profil.
-  Server harus menyala pada jam itu, jadi tidak cocok untuk hosting yang tidur. Matikan dengan `PENGINGAT=false`.
+  Di server biasa dicek tiap 10 menit (server harus menyala); di Vercel dijalankan oleh Vercel Cron (lihat DEPLOY.md). Matikan dengan `PENGINGAT=false`.
   Cara uji: isi `jadwal_hari` dengan nama hari esok, `pengingat_jam` dengan jam yang sudah lewat, centang pengingat di
   akun uji; server mengeceknya tiap 10 menit.
 
+## Hal yang perlu kamu putuskan / lengkapi
+
+1. **Notifikasi WhatsApp** aktif sungguhan hanya bila `WA_PROVIDER=fonnte` dan `FONNTE_TOKEN` diisi (lihat bagian *Notifikasi WhatsApp*). Tanpa itu, pesan hanya dicetak di terminal.
+2. **Harga** sudah memakai Daftar Harga RW 005 Tahun 2025 (32 jenis). Contoh & syarat tiap jenis masih kosong; isi lewat `PUT /api/pengurus/harga/:id` bila perlu. Jadwal setor dan minimal tarik (Rp10.000) masih placeholder: ubah lewat `PUT /api/pengurus/pengaturan`.
+3. **Landing page**: isi lewat `PUT /api/pengurus/pengaturan` kunci `tempat`, `peta_url`, `website`, `tahun_mulai` (mis. `"2024"`). Angka di `/api/public/statistik` dihitung dari data nyata, jadi akan kecil/nol sampai ada setoran.

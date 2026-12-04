@@ -5,7 +5,7 @@ const { seed } = require('./seed');
 const { kirimPengingat } = require('./services/pengingat');
 
 (async () => {
-  const db = openDb(config.dbPath);
+  const db = await openDb(config.dbUrl, { authToken: config.dbAuthToken });
   // Aman dijalankan berulang: hanya menambah data awal yang belum ada
   await seed(db, { demo: config.seedDemo });
   createApp(db).listen(config.port, () => {
@@ -18,4 +18,7 @@ const { kirimPengingat } = require('./services/pengingat');
       kirimPengingat(db).catch((e) => console.error('Pengingat gagal:', e.message));
     }, 10 * 60 * 1000);
   }
-})();
+})().catch((e) => {
+  console.error('Server gagal menyala:', e);
+  process.exit(1);
+});

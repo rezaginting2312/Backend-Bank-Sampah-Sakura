@@ -27,20 +27,24 @@ async function api(method, path, { token, body, raw } = {}) {
 }
 
 before(async () => {
-  db = openDb(':memory:');
+  db = await openDb(':memory:');
   await seed(db);
   server = createApp(db).listen(0);
   base = `http://127.0.0.1:${server.address().port}`;
-  const rows = db.prepare('SELECT id, nama FROM waste_types').all();
+  const rows = await db.prepare('SELECT id, nama FROM waste_types').all();
   jenis = Object.fromEntries(rows.map((r) => [r.nama, r.id]));
   // Harga tetap untuk tes agar angka hasil hitung tidak ikut berubah saat daftar harga asli diperbarui
-  const setHarga = db.prepare('UPDATE waste_types SET harga_per_kg = ? WHERE nama = ?');
-  setHarga.run(3000, 'Gelas bersih');
-  setHarga.run(1500, 'Kardus');
-  setHarga.run(500, 'Beling/kaca');
+  const setHarga = (harga, nama) =>
+    db.prepare('UPDATE waste_types SET harga_per_kg = ? WHERE nama = ?').run(harga, nama);
+  await setHarga(3000, 'Gelas bersih');
+  await setHarga(1500, 'Kardus');
+  await setHarga(500, 'Beling/kaca');
 });
 
-after(() => server.close());
+after(() => {
+  server.close();
+  db.close();
+});
 
 test('health & info publik', async () => {
   assert.equal((await api('GET', '/api/health')).status, 200);
@@ -588,4 +592,23 @@ test('harga tampil per kategori: rentang otomatis atau isian pengurus', async ()
   const sesudah = (await api('GET', '/api/public/kategori')).data.find((k) => k.nama === 'Plastik');
   assert.equal(sesudah.harga_tampil, 'Mulai Rp 600/kg');
   assert.equal(sesudah.harga_min, awal.harga_min); // angka asli tetap tersedia
+});
+
+test('cron pengingat: butuh CRON_SECRET', async () => {
+  const config = require('../src/config');
+  const call = (token) =>
+    fetch(`${base}/api/cron/pengingat`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }).then(async (r) => ({
+      status: r.status,
+      ...(await r.json()),
+    }));
+  assert.equal((await call()).status, 401); // belum ada secret -> selalu ditolak
+  config.cronSecret = 'rahasia-cron';
+  try {
+    assert.equal((await call('salah')).status, 401);
+    const ok = await call('rahasia-cron');
+    assert.equal(ok.status, 200);
+    assert.equal(typeof ok.data.terkirim, 'number');
+  } finally {
+    config.cronSecret = '';
+  }
 });

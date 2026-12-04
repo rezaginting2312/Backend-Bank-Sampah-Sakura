@@ -12,12 +12,12 @@ const { kirimPengingat, parseHari } = require('../src/services/pengingat');
 const JUMAT_1700 = new Date('2026-12-04T10:00:00Z');
 
 async function siapkan() {
-  const db = openDb(':memory:');
+  const db = await openDb(':memory:');
   await seed(db);
-  setSettings(db, { jadwal_hari: 'Sabtu', pengingat_jam: '17:00', jam_buka: '08.00', jam_tutup: '11.00' });
+  await setSettings(db, { jadwal_hari: 'Sabtu', pengingat_jam: '17:00', jam_buka: '08.00', jam_tutup: '11.00' });
   const buat = async (nama, wa, { pengingat = 1, aktif = 1 } = {}) => {
     const u = await createNasabah(db, { nama, whatsapp: wa, password: 'rahasia123' });
-    db.prepare('UPDATE users SET notif_pengingat = ?, aktif = ? WHERE id = ?').run(pengingat, aktif, u.id);
+    await db.prepare('UPDATE users SET notif_pengingat = ?, aktif = ? WHERE id = ?').run(pengingat, aktif, u.id);
     return u;
   };
   await buat('A', '6281300000001');
@@ -74,7 +74,7 @@ test('tidak dikirim bila besok bukan hari setor atau jadwal belum diisi', async 
   // Kamis 17:00 WIB: besok Jumat, bukan hari setor
   assert.equal((await kirimPengingat(db, new Date('2026-12-03T10:00:00Z'), opsi)).terkirim, 0);
 
-  setSettings(db, { jadwal_hari: '[HARI SETOR]' });
+  await setSettings(db, { jadwal_hari: '[HARI SETOR]' });
   assert.equal((await kirimPengingat(db, JUMAT_1700, opsi)).terkirim, 0);
   assert.equal(terkirim.length, 0);
 });
@@ -82,7 +82,7 @@ test('tidak dikirim bila besok bukan hari setor atau jadwal belum diisi', async 
 test('satu nomor gagal tidak menghentikan pengiriman ke yang lain', async () => {
   const db = await siapkan();
   const u = await createNasabah(db, { nama: 'D', whatsapp: '6281300000004', password: 'rahasia123' });
-  db.prepare('UPDATE users SET notif_pengingat = 1 WHERE id = ?').run(u.id);
+  await db.prepare('UPDATE users SET notif_pengingat = 1 WHERE id = ?').run(u.id);
   const dicoba = [];
   const fn = async (wa) => {
     dicoba.push(wa);

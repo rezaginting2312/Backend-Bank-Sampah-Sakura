@@ -44,13 +44,17 @@ async function kirim(whatsapp, pesan) {
 }
 
 /**
- * Kirim tanpa pernah menggagalkan request utama.
+ * Kirim tanpa pernah menggagalkan request utama (tidak pernah melempar error).
+ * Pemanggil sebaiknya `await` fungsi ini: di hosting serverless (Vercel) proses bisa dibekukan
+ * begitu respons terkirim, sehingga pesan yang dikirim "di belakang layar" bisa hilang.
  * Isi pesan sengaja tidak dicatat di log (bisa berisi kode reset sandi).
  */
-function kirimAman(whatsapp, pesan) {
-  kirim(whatsapp, pesan).catch((err) => {
+async function kirimAman(whatsapp, pesan) {
+  try {
+    await kirim(whatsapp, pesan);
+  } catch (err) {
     console.error(`Gagal kirim notifikasi WhatsApp ke ${whatsapp}: ${err.message}`);
-  });
+  }
 }
 
 module.exports = { kirim, kirimAman };

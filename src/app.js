@@ -2,7 +2,9 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const config = require('./config');
+const crypto = require('crypto');
 const { HttpError } = require('./utils');
+const { kirimPengingat } = require('./services/pengingat');
 
 function createApp(db) {
   const app = express();
@@ -13,6 +15,22 @@ function createApp(db) {
   app.use(express.json({ limit: '100kb' }));
 
   app.get('/api/health', (_req, res) => res.json({ success: true, status: 'ok' }));
+
+  // Dipanggil Vercel Cron (dan bisa dicoba manual) untuk pengingat jadwal setor.
+  // Wajib header Authorization: Bearer <CRON_SECRET>; Vercel mengirimnya otomatis bila CRON_SECRET diisi.
+  app.get('/api/cron/pengingat', async (req, res, next) => {
+    try {
+      const secret = config.cronSecret;
+      const given = (req.headers.authorization || '').replace(/^Bearer /, '');
+      const a = crypto.createHash('sha256').update(given).digest();
+      const b = crypto.createHash('sha256').update(secret).digest();
+      if (!secret || !crypto.timingSafeEqual(a, b)) throw new HttpError(401, 'Tidak diizinkan');
+      const hasil = config.pengingatAktif ? await kirimPengingat(db) : { terkirim: 0, alasan: 'pengingat dimatikan' };
+      res.json({ success: true, data: hasil });
+    } catch (e) {
+      next(e);
+    }
+  });
 
   app.use('/api/auth', require('./routes/auth')(db));
   app.use('/api/public', require('./routes/public')(db));

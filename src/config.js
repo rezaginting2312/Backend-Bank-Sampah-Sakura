@@ -16,13 +16,23 @@ if (waProvider === 'fonnte' && !process.env.FONNTE_TOKEN) {
   throw new Error('FONNTE_TOKEN wajib diisi jika WA_PROVIDER=fonnte');
 }
 
+// Database: Turso (libsql://...) bila TURSO_DATABASE_URL diisi, selain itu file SQLite lokal (DB_PATH)
+const dbPath = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'bank-sampah.db');
+const dbUrl = process.env.TURSO_DATABASE_URL || dbPath;
+if (process.env.VERCEL && !process.env.TURSO_DATABASE_URL) {
+  throw new Error('TURSO_DATABASE_URL wajib diisi di Vercel (disk Vercel tidak permanen)');
+}
+
 module.exports = {
+  dbUrl,
+  dbAuthToken: process.env.TURSO_AUTH_TOKEN || '',
+  cronSecret: process.env.CRON_SECRET || '',
   env,
   waProvider,
   fonnteToken: process.env.FONNTE_TOKEN || '',
   waApiUrl: process.env.WA_API_URL || 'https://api.fonnte.com/send',
   port: Number(process.env.PORT) || 3000,
-  dbPath: process.env.DB_PATH || path.join(__dirname, '..', 'data', 'bank-sampah.db'),
+  dbPath,
   jwtSecret: process.env.JWT_SECRET || 'dev-secret-ganti-di-produksi',
   bcryptRounds: env === 'test' ? 4 : 10,
   corsOrigin: process.env.CORS_ORIGIN || '*',

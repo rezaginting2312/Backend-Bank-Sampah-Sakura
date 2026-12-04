@@ -8,12 +8,13 @@ const { createNasabah, publicUser } = require('../services/nasabah');
 const { kirimAman } = require('../services/notifier');
 const {
   HttpError, bad, wrap, nowIso, reqString, optString, reqPassword, reqPhone, normalizePhone,
+  asyncRouter,
 } = require('../utils');
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
 module.exports = (db) => {
-  const r = express.Router();
+  const r = asyncRouter();
 
   const limiter = config.rateLimit
     ? rateLimit({
@@ -23,7 +24,7 @@ module.exports = (db) => {
         legacyHeaders: false,
         message: { success: false, message: 'Terlalu banyak percobaan, coba lagi beberapa menit lagi' },
       })
-    : (_req, _res, next) => next();
+    : async (_req, _res, next) => next();
 
   // Daftar jadi nasabah (tab "Daftar")
   r.post(
@@ -66,8 +67,8 @@ module.exports = (db) => {
       // Bisa login dengan nomor WhatsApp atau nomor nasabah (mis. NS-0001)
       const phone = normalizePhone(idf);
       const user = phone
-        ? db.prepare('SELECT * FROM users WHERE whatsapp = ? AND role = ?').get(phone, role)
-        : db.prepare('SELECT * FROM users WHERE UPPER(no_nasabah) = UPPER(?) AND role = ?').get(idf, role);
+        ? await db.prepare('SELECT * FROM users WHERE whatsapp = ? AND role = ?').get(phone, role)
+        : await db.prepare('SELECT * FROM users WHERE UPPER(no_nasabah) = UPPER(?) AND role = ?').get(idf, role);
 
       // Selalu jalankan compare agar waktu respons tidak membocorkan keberadaan akun
       const hash = user ? user.password_hash : '$2a$10$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvali';
@@ -83,9 +84,9 @@ module.exports = (db) => {
   );
 
   // Keluar: token bersifat stateless, klien cukup membuangnya
-  r.post('/logout', (_req, res) => res.json({ success: true, message: 'Berhasil keluar' }));
+  r.post('/logout', async (_req, res) => res.json({ success: true, message: 'Berhasil keluar' }));
 
-  r.get('/me', authenticate(db), (req, res) => {
+  r.get('/me', authenticate(db), async (req, res) => {
     res.json({ success: true, data: publicUser(req.user) });
   });
 
@@ -95,7 +96,7 @@ module.exports = (db) => {
     limiter,
     wrap(async (req, res) => {
       const phone = reqPhone(req.body || {});
-      const user = db.prepare('SELECT * FROM users WHERE whatsapp = ? AND aktif = 1').get(phone);
+      const user = await db.prepare('SELECT * FROM users WHERE whatsapp = ? AND aktif = 1').get(phone);
       const generic = {
         success: true,
         message: 'Jika nomor terdaftar, kode reset telah dikirim melalui WhatsApp (berlaku 15 menit)',
@@ -103,17 +104,17 @@ module.exports = (db) => {
       if (!user) return res.json(generic);
 
       // Satu kode per menit per akun: mencegah nomor orang lain dibanjiri pesan dan menghemat kuota gateway
-      const terakhir = db
+      const terakhir = await db
         .prepare('SELECT created_at FROM password_resets WHERE user_id = ? ORDER BY id DESC LIMIT 1')
         .get(user.id);
       if (terakhir && Date.now() - new Date(terakhir.created_at).getTime() < 60 * 1000) return res.json(generic);
 
       const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
-      db.prepare('UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0').run(user.id);
-      db.prepare(
+      await db.prepare('UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0').run(user.id);
+      await db.prepare(
         'INSERT INTO password_resets (user_id, code_hash, expires_at, created_at) VALUES (?,?,?,?)'
       ).run(user.id, sha256(code), new Date(Date.now() + 15 * 60 * 1000).toISOString(), nowIso());
-      kirimAman(user.whatsapp, `Kode reset kata sandi Bank Sampah Sakura: ${code}. Berlaku 15 menit. Jangan bagikan kode ini.`);
+      await kirimAman(user.whatsapp, `Kode reset kata sandi Bank Sampah Sakura: ${code}. Berlaku 15 menit. Jangan bagikan kode ini.`);
 
       return res.json(config.exposeResetCode ? { ...generic, dev_kode: code } : generic);
     })
@@ -129,21 +130,21 @@ module.exports = (db) => {
       const baru = reqPassword(b, 'password_baru', 'Kata sandi baru');
       const fail = new HttpError(400, 'Kode salah atau sudah kedaluwarsa', { kode: 'Kode salah atau kedaluwarsa' });
 
-      const user = db.prepare('SELECT * FROM users WHERE whatsapp = ? AND aktif = 1').get(phone);
+      const user = await db.prepare('SELECT * FROM users WHERE whatsapp = ? AND aktif = 1').get(phone);
       if (!user) throw fail;
-      const reset = db
+      const reset = await db
         .prepare('SELECT * FROM password_resets WHERE user_id = ? AND used = 0 ORDER BY id DESC LIMIT 1')
         .get(user.id);
       if (!reset || reset.expires_at < nowIso() || reset.attempts >= 5) throw fail;
 
-      db.prepare('UPDATE password_resets SET attempts = attempts + 1 WHERE id = ?').run(reset.id);
+      await db.prepare('UPDATE password_resets SET attempts = attempts + 1 WHERE id = ?').run(reset.id);
       const a = Buffer.from(sha256(kode));
       const c = Buffer.from(reset.code_hash);
       if (!crypto.timingSafeEqual(a, c)) throw fail;
 
       const hash = await bcrypt.hash(baru, config.bcryptRounds);
-      db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').run(hash, nowIso(), user.id);
-      db.prepare('UPDATE password_resets SET used = 1 WHERE id = ?').run(reset.id);
+      await db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').run(hash, nowIso(), user.id);
+      await db.prepare('UPDATE password_resets SET used = 1 WHERE id = ?').run(reset.id);
       res.json({ success: true, message: 'Kata sandi berhasil diubah, silakan masuk' });
     })
   );

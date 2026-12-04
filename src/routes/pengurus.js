@@ -12,6 +12,7 @@ const { kirim, kirimAman } = require('../services/notifier');
 const {
   HttpError, bad, notFound, wrap, nowIso, isValidDate, parsePaging, pagination, round3,
   reqString, optString, reqPassword, reqPhone, bool,
+  asyncRouter,
 } = require('../utils');
 
 const rupiah = (n) => `Rp ${Number(n).toLocaleString('id-ID')}`;
@@ -26,11 +27,11 @@ const reqKategori = (b, fallback) => {
 };
 
 module.exports = (db) => {
-  const r = express.Router();
+  const r = asyncRouter();
   r.use(authenticate(db), requireRole('pengurus'));
 
-  const findNasabah = (id) => {
-    const u = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'nasabah'").get(Number(id));
+  const findNasabah = async (id) => {
+    const u = await db.prepare("SELECT * FROM users WHERE id = ? AND role = 'nasabah'").get(Number(id));
     if (!u) throw notFound('Nasabah tidak ditemukan');
     return u;
   };
@@ -40,7 +41,7 @@ module.exports = (db) => {
   // =====================================================================
 
   // Cari nasabah (kolom "Nasabah" di form input) + dipakai halaman Data nasabah
-  r.get('/nasabah', (req, res) => {
+  r.get('/nasabah', async (req, res) => {
     const q = String(req.query.q || '').trim();
     const paging = parsePaging(req.query, { defaultLimit: 20 });
     const where = ["role = 'nasabah'"];
@@ -54,8 +55,8 @@ module.exports = (db) => {
       args.push(Number(req.query.aktif));
     }
     const clause = where.join(' AND ');
-    const total = db.prepare(`SELECT COUNT(*) AS n FROM users WHERE ${clause}`).get(...args).n;
-    const rows = db
+    const total = (await db.prepare(`SELECT COUNT(*) AS n FROM users WHERE ${clause}`).get(...args)).n;
+    const rows = await db
       .prepare(
         `SELECT u.id, u.no_nasabah, u.nama, u.whatsapp, u.rt, u.rw, u.alamat, u.aktif, u.created_at,
            (SELECT MAX(tanggal) FROM deposits WHERE user_id = u.id) AS setoran_terakhir,
@@ -66,7 +67,7 @@ module.exports = (db) => {
     res.json({
       success: true,
       data: {
-        items: rows.map((u) => ({ ...u, aktif: !!u.aktif, saldo: getSaldo(db, u.id) })),
+        items: await Promise.all(rows.map(async (u) => ({ ...u, aktif: !!u.aktif, saldo: await getSaldo(db, u.id) }))),
         pagination: pagination(paging, total),
       },
     });
@@ -95,40 +96,40 @@ module.exports = (db) => {
     })
   );
 
-  r.get('/nasabah/:id', (req, res) => {
-    const u = findNasabah(req.params.id);
-    const riwayat = db
+  r.get('/nasabah/:id', async (req, res) => {
+    const u = await findNasabah(req.params.id);
+    const ids = await db
       .prepare('SELECT id FROM deposits WHERE user_id = ? ORDER BY tanggal DESC, id DESC LIMIT 10')
-      .all(u.id)
-      .map((d) => getDeposit(db, d.id));
+      .all(u.id);
+    const riwayat = await Promise.all(ids.map((d) => getDeposit(db, d.id)));
     res.json({
       success: true,
-      data: { ...publicUser(u), aktif: !!u.aktif, saldo: getSaldo(db, u.id), setoran_terakhir: riwayat }
+      data: { ...publicUser(u), aktif: !!u.aktif, saldo: await getSaldo(db, u.id), setoran_terakhir: riwayat }
     });
   });
 
-  r.patch('/nasabah/:id', (req, res) => {
-    const u = findNasabah(req.params.id);
+  r.patch('/nasabah/:id', async (req, res) => {
+    const u = await findNasabah(req.params.id);
     const b = req.body || {};
     const nama = b.nama !== undefined ? reqString(b, 'nama', { max: 100, label: 'Nama lengkap' }) : u.nama;
     const whatsapp = b.whatsapp !== undefined ? reqPhone(b) : u.whatsapp;
     const rt = b.rt !== undefined ? optString(b, 'rt', { max: 3 }) : u.rt;
     const alamat = b.alamat !== undefined ? optString(b, 'alamat', { max: 255 }) : u.alamat;
     const aktif = b.aktif !== undefined ? bool(b.aktif) : u.aktif;
-    const dupe = db.prepare('SELECT id FROM users WHERE whatsapp = ? AND id != ?').get(whatsapp, u.id);
+    const dupe = await db.prepare('SELECT id FROM users WHERE whatsapp = ? AND id != ?').get(whatsapp, u.id);
     if (dupe) throw new HttpError(409, 'Nomor WhatsApp sudah dipakai akun lain', { whatsapp: 'Sudah dipakai' });
-    db.prepare('UPDATE users SET nama=?, whatsapp=?, rt=?, alamat=?, aktif=?, updated_at=? WHERE id=?')
+    await db.prepare('UPDATE users SET nama=?, whatsapp=?, rt=?, alamat=?, aktif=?, updated_at=? WHERE id=?')
       .run(nama, whatsapp, rt, alamat, aktif, nowIso(), u.id);
-    res.json({ success: true, message: 'Data nasabah diperbarui', data: publicUser(findNasabah(u.id)) });
+    res.json({ success: true, message: 'Data nasabah diperbarui', data: publicUser(await findNasabah(u.id)) });
   });
 
   r.post(
     '/nasabah/:id/reset-password',
     wrap(async (req, res) => {
-      const u = findNasabah(req.params.id);
+      const u = await findNasabah(req.params.id);
       const sementara = tempPassword();
       const hash = await bcrypt.hash(sementara, config.bcryptRounds);
-      db.prepare('UPDATE users SET password_hash=?, updated_at=? WHERE id=?').run(hash, nowIso(), u.id);
+      await db.prepare('UPDATE users SET password_hash=?, updated_at=? WHERE id=?').run(hash, nowIso(), u.id);
       res.json({
         success: true,
         message: 'Kata sandi direset. Berikan kata sandi sementara ini ke nasabah.',
@@ -138,21 +139,21 @@ module.exports = (db) => {
   );
 
   // Jenis sampah aktif + harga (untuk dropdown baris setoran)
-  r.get('/jenis-sampah', (_req, res) => res.json({ success: true, data: listJenis(db) }));
+  r.get('/jenis-sampah', async (_req, res) => res.json({ success: true, data: await listJenis(db) }));
 
   // Simpan setoran. nasabah dicari lewat nasabah_id atau no_nasabah (hasil scan QR)
-  r.post('/setoran', (req, res) => {
+  r.post('/setoran', async (req, res) => {
     const b = req.body || {};
     let nasabahId = Number(b.nasabah_id);
     if (!nasabahId && typeof b.no_nasabah === 'string') {
-      const row = db
+      const row = await db
         .prepare("SELECT id FROM users WHERE UPPER(no_nasabah) = UPPER(?) AND role = 'nasabah'")
         .get(b.no_nasabah.trim());
       nasabahId = row ? row.id : 0;
     }
     if (!nasabahId) throw bad('Pilih nasabah terlebih dahulu', { nasabah_id: 'Nasabah wajib dipilih' });
 
-    const hasil = createDeposit(db, {
+    const hasil = await createDeposit(db, {
       nasabahId,
       petugasId: req.user.id,
       tanggal: b.tanggal,
@@ -161,7 +162,7 @@ module.exports = (db) => {
 
     const { nasabah, ...setoran } = hasil;
     if (nasabah.notif_setoran) {
-      kirimAman(
+      await kirimAman(
         nasabah.whatsapp,
         `Setoran sampah ${setoran.tanggal} tercatat: ${setoran.total_berat_kg} kg senilai ${rupiah(setoran.total_nilai)}. Saldo Anda ${rupiah(setoran.saldo_baru)}.`
       );
@@ -169,7 +170,7 @@ module.exports = (db) => {
     res.status(201).json({ success: true, message: 'Setoran tersimpan', data: setoran });
   });
 
-  r.get('/setoran', (req, res) => {
+  r.get('/setoran', async (req, res) => {
     const where = ['1=1'];
     const args = [];
     if (req.query.nasabah_id) {
@@ -185,31 +186,31 @@ module.exports = (db) => {
     }
     const clause = where.join(' AND ');
     const paging = parsePaging(req.query, { defaultLimit: 20 });
-    const total = db.prepare(`SELECT COUNT(*) AS n FROM deposits d WHERE ${clause}`).get(...args).n;
-    const ids = db
+    const total = (await db.prepare(`SELECT COUNT(*) AS n FROM deposits d WHERE ${clause}`).get(...args)).n;
+    const ids = await db
       .prepare(`SELECT d.id FROM deposits d WHERE ${clause} ORDER BY d.tanggal DESC, d.id DESC LIMIT ? OFFSET ?`)
       .all(...args, paging.limit, paging.offset);
     res.json({
       success: true,
-      data: { items: ids.map((d) => getDeposit(db, d.id)), pagination: pagination(paging, total) },
+      data: { items: await Promise.all(ids.map((d) => getDeposit(db, d.id))), pagination: pagination(paging, total) },
     });
   });
 
-  r.get('/setoran/:id', (req, res) => {
-    const d = getDeposit(db, Number(req.params.id));
+  r.get('/setoran/:id', async (req, res) => {
+    const d = await getDeposit(db, Number(req.params.id));
     if (!d) throw notFound('Setoran tidak ditemukan');
     res.json({ success: true, data: d });
   });
 
-  r.delete('/setoran/:id', (req, res) => {
-    voidDeposit(db, Number(req.params.id));
+  r.delete('/setoran/:id', async (req, res) => {
+    await voidDeposit(db, Number(req.params.id));
     res.json({ success: true, message: 'Setoran dibatalkan' });
   });
 
   // =====================================================================
   // REKAP SETORAN
   // =====================================================================
-  function buildRekap(dari, sampai) {
+  async function buildRekap(dari, sampai) {
     for (const [k, v] of [['dari', dari], ['sampai', sampai]]) {
       if (v && !isValidDate(v)) throw bad(`Tanggal ${k} tidak valid`, { [k]: 'Format YYYY-MM-DD' });
     }
@@ -219,28 +220,28 @@ module.exports = (db) => {
     if (sampai) { where.push('d.tanggal <= ?'); args.push(sampai); }
     const clause = where.join(' AND ');
 
-    const total = db
+    const total = await db
       .prepare(
         `SELECT COUNT(*) AS jumlah_setoran, COUNT(DISTINCT user_id) AS nasabah_aktif,
                 COALESCE(SUM(total_berat),0) AS total_berat_kg, COALESCE(SUM(total_nilai),0) AS total_nilai
          FROM deposits d WHERE ${clause}`
       )
       .get(...args);
-    const perJenis = db
+    const perJenis = await db
       .prepare(
         `SELECT w.id AS jenis_id, w.nama AS jenis, w.kategori, SUM(i.berat_kg) AS berat_kg, SUM(i.subtotal) AS nilai
          FROM deposit_items i JOIN deposits d ON d.id = i.deposit_id JOIN waste_types w ON w.id = i.waste_type_id
          WHERE ${clause} GROUP BY w.id ORDER BY w.urutan, w.id`
       )
       .all(...args);
-    const perKategori = db
+    const perKategori = await db
       .prepare(
         `SELECT w.kategori, SUM(i.berat_kg) AS berat_kg, SUM(i.subtotal) AS nilai
          FROM deposit_items i JOIN deposits d ON d.id = i.deposit_id JOIN waste_types w ON w.id = i.waste_type_id
          WHERE ${clause} GROUP BY w.kategori`
       )
       .all(...args);
-    const perHari = db
+    const perHari = await db
       .prepare(
         `SELECT tanggal, COUNT(*) AS jumlah_setoran, SUM(total_berat) AS berat_kg, SUM(total_nilai) AS nilai
          FROM deposits d WHERE ${clause} GROUP BY tanggal ORDER BY tanggal DESC`
@@ -256,12 +257,12 @@ module.exports = (db) => {
     };
   }
 
-  r.get('/rekap', (req, res) => {
-    res.json({ success: true, data: buildRekap(req.query.dari, req.query.sampai) });
+  r.get('/rekap', async (req, res) => {
+    res.json({ success: true, data: await buildRekap(req.query.dari, req.query.sampai) });
   });
 
   // Ekspor CSV rincian setoran (bisa dibuka di Excel)
-  r.get('/rekap/export.csv', (req, res) => {
+  r.get('/rekap/export.csv', async (req, res) => {
     const { dari, sampai } = req.query;
     for (const [k, v] of [['dari', dari], ['sampai', sampai]]) {
       if (v && !isValidDate(String(v))) throw bad(`Tanggal ${k} tidak valid`, { [k]: 'Format YYYY-MM-DD' });
@@ -270,7 +271,7 @@ module.exports = (db) => {
     const args = [];
     if (dari) { where.push('d.tanggal >= ?'); args.push(dari); }
     if (sampai) { where.push('d.tanggal <= ?'); args.push(sampai); }
-    const rows = db
+    const rows = await db
       .prepare(
         `SELECT d.tanggal, u.no_nasabah, u.nama, w.nama AS jenis, i.berat_kg, i.harga_per_kg, i.subtotal, p.nama AS petugas
          FROM deposit_items i JOIN deposits d ON d.id = i.deposit_id
@@ -297,30 +298,30 @@ module.exports = (db) => {
   // =====================================================================
   // HARGA SAMPAH
   // =====================================================================
-  r.get('/harga', (_req, res) => res.json({ success: true, data: listJenis(db, { termasukNonaktif: true }) }));
+  r.get('/harga', async (_req, res) => res.json({ success: true, data: await listJenis(db, { termasukNonaktif: true }) }));
 
-  r.post('/harga', (req, res) => {
+  r.post('/harga', async (req, res) => {
     const b = req.body || {};
     const nama = reqString(b, 'nama', { max: 60, label: 'Nama jenis' });
     const harga = Number(b.harga_per_kg);
     if (!Number.isInteger(harga) || harga < 0) throw bad('Harga tidak valid', { harga_per_kg: 'Isi angka rupiah per kg' });
-    if (db.prepare('SELECT id FROM waste_types WHERE nama = ? COLLATE NOCASE').get(nama)) {
+    if (await db.prepare('SELECT id FROM waste_types WHERE nama = ? COLLATE NOCASE').get(nama)) {
       throw new HttpError(409, 'Jenis sampah sudah ada', { nama: 'Sudah ada' });
     }
     const now = nowIso();
-    const urutan = db.prepare('SELECT COALESCE(MAX(urutan),0)+1 AS n FROM waste_types').get().n;
-    const ins = db
+    const urutan = (await db.prepare('SELECT COALESCE(MAX(urutan),0)+1 AS n FROM waste_types').get()).n;
+    const ins = await db
       .prepare(
         `INSERT INTO waste_types (nama, kategori, harga_per_kg, contoh, syarat, urutan, harga_diubah_at, created_at, updated_at)
          VALUES (?,?,?,?,?,?,?,?,?)`
       )
       .run(nama, reqKategori(b, 'Lainnya'), harga, optString(b, 'contoh'), optString(b, 'syarat'), urutan, now, now, now);
-    const row = db.prepare('SELECT * FROM waste_types WHERE id = ?').get(ins.lastInsertRowid);
+    const row = await db.prepare('SELECT * FROM waste_types WHERE id = ?').get(ins.lastInsertRowid);
     res.status(201).json({ success: true, message: 'Jenis sampah ditambahkan', data: formatJenis(row) });
   });
 
-  r.put('/harga/:id', (req, res) => {
-    const w = db.prepare('SELECT * FROM waste_types WHERE id = ?').get(Number(req.params.id));
+  r.put('/harga/:id', async (req, res) => {
+    const w = await db.prepare('SELECT * FROM waste_types WHERE id = ?').get(Number(req.params.id));
     if (!w) throw notFound('Jenis sampah tidak ditemukan');
     const b = req.body || {};
     const nama = b.nama !== undefined ? reqString(b, 'nama', { max: 60, label: 'Nama jenis' }) : w.nama;
@@ -329,12 +330,12 @@ module.exports = (db) => {
       harga = Number(b.harga_per_kg);
       if (!Number.isInteger(harga) || harga < 0) throw bad('Harga tidak valid', { harga_per_kg: 'Isi angka rupiah per kg' });
     }
-    const dupe = db.prepare('SELECT id FROM waste_types WHERE nama = ? COLLATE NOCASE AND id != ?').get(nama, w.id);
+    const dupe = await db.prepare('SELECT id FROM waste_types WHERE nama = ? COLLATE NOCASE AND id != ?').get(nama, w.id);
     if (dupe) throw new HttpError(409, 'Nama jenis sudah dipakai', { nama: 'Sudah ada' });
 
     const now = nowIso();
     const berubah = harga !== w.harga_per_kg;
-    db.prepare(
+    await db.prepare(
       `UPDATE waste_types SET nama=?, harga_per_kg=?, harga_sebelumnya=?, harga_diubah_at=?, contoh=?, syarat=?, aktif=?, kategori=?, updated_at=? WHERE id=?`
     ).run(
       nama,
@@ -348,7 +349,7 @@ module.exports = (db) => {
       now,
       w.id
     );
-    const row = db.prepare('SELECT * FROM waste_types WHERE id = ?').get(w.id);
+    const row = await db.prepare('SELECT * FROM waste_types WHERE id = ?').get(w.id);
     res.json({ success: true, message: 'Harga diperbarui', data: formatJenis(row) });
   });
 
@@ -357,14 +358,14 @@ module.exports = (db) => {
   // =====================================================================
   const NEXT = { diajukan: ['disetujui', 'ditolak'], disetujui: ['dicairkan', 'ditolak'], dicairkan: [], ditolak: [] };
 
-  r.get('/penarikan', (req, res) => {
+  r.get('/penarikan', async (req, res) => {
     const status = req.query.status ? String(req.query.status) : null;
     if (status && !(status in NEXT)) throw bad('Status tidak valid', { status: Object.keys(NEXT).join(', ') });
     const paging = parsePaging(req.query, { defaultLimit: 20 });
     const clause = status ? 'WHERE w.status = ?' : '';
     const args = status ? [status] : [];
-    const total = db.prepare(`SELECT COUNT(*) AS n FROM withdrawals w ${clause}`).get(...args).n;
-    const rows = db
+    const total = (await db.prepare(`SELECT COUNT(*) AS n FROM withdrawals w ${clause}`).get(...args)).n;
+    const rows = await db
       .prepare(
         `SELECT w.id, w.jumlah, w.metode, w.catatan, w.status, w.alasan_tolak, w.created_at AS diajukan_at, w.diproses_at,
                 u.id AS nasabah_id, u.nama AS nasabah_nama, u.no_nasabah, u.whatsapp
@@ -373,15 +374,15 @@ module.exports = (db) => {
          LIMIT ? OFFSET ?`
       )
       .all(...args, paging.limit, paging.offset);
-    const menunggu = db.prepare("SELECT COUNT(*) AS n FROM withdrawals WHERE status IN ('diajukan','disetujui')").get().n;
+    const menunggu = (await db.prepare("SELECT COUNT(*) AS n FROM withdrawals WHERE status IN ('diajukan','disetujui')").get()).n;
     res.json({
       success: true,
       data: { menunggu, items: rows.map((x) => ({ ...x })), pagination: pagination(paging, total) },
     });
   });
 
-  r.patch('/penarikan/:id', (req, res) => {
-    const w = db.prepare('SELECT w.*, u.whatsapp, u.notif_penarikan FROM withdrawals w JOIN users u ON u.id = w.user_id WHERE w.id = ?')
+  r.patch('/penarikan/:id', async (req, res) => {
+    const w = await db.prepare('SELECT w.*, u.whatsapp, u.notif_penarikan FROM withdrawals w JOIN users u ON u.id = w.user_id WHERE w.id = ?')
       .get(Number(req.params.id));
     if (!w) throw notFound('Pengajuan tidak ditemukan');
     const status = String((req.body || {}).status || '');
@@ -393,26 +394,29 @@ module.exports = (db) => {
 
     // Catat waktu tiap tahap agar halaman nasabah bisa menampilkan timeline (diajukan -> disetujui -> dicairkan)
     const sekarang = nowIso();
-    transaction(db, () => {
-      db.prepare(
-        'UPDATE withdrawals SET status=?, alasan_tolak=?, diproses_oleh=?, diproses_at=?, disetujui_at=?, dicairkan_at=? WHERE id=?'
-      ).run(
+    // Syarat status lama di WHERE: dua pengurus yang menekan bersamaan tidak saling menimpa
+    const upd = await db
+      .prepare(
+        'UPDATE withdrawals SET status=?, alasan_tolak=?, diproses_oleh=?, diproses_at=?, disetujui_at=?, dicairkan_at=? WHERE id=? AND status=?'
+      )
+      .run(
         status,
         alasan,
         req.user.id,
         sekarang,
         status === 'disetujui' ? sekarang : w.disetujui_at,
         status === 'dicairkan' ? sekarang : w.dicairkan_at,
-        w.id
+        w.id,
+        w.status
       );
-    });
+    if (!upd.changes) throw new HttpError(409, 'Status pengajuan sudah berubah, muat ulang halaman');
 
     const pesan = {
       disetujui: `Pengajuan penarikan ${rupiah(w.jumlah)} disetujui pengurus. Mohon tunggu pencairan.`,
       dicairkan: `Penarikan ${rupiah(w.jumlah)} sudah dicairkan (${w.metode}).`,
       ditolak: `Pengajuan penarikan ${rupiah(w.jumlah)} ditolak: ${alasan}. Saldo dikembalikan.`,
     }[status];
-    if (w.notif_penarikan) kirimAman(w.whatsapp, pesan);
+    if (w.notif_penarikan) await kirimAman(w.whatsapp, pesan);
 
     res.json({ success: true, message: 'Status penarikan diperbarui', data: { id: w.id, status } });
   });
@@ -421,8 +425,8 @@ module.exports = (db) => {
   // PENGATURAN & AKUN PENGURUS
   // =====================================================================
   // Keterangan per kategori (kolom "Contoh" dan "Syarat" di tabel Rincian halaman Harga sampah)
-  r.get('/kategori', (_req, res) => {
-    const info = getKategoriInfo(db);
+  r.get('/kategori', async (_req, res) => {
+    const info = await getKategoriInfo(db);
     res.json({
       success: true,
       data: KATEGORI.map((nama) => ({
@@ -434,16 +438,16 @@ module.exports = (db) => {
     });
   });
 
-  r.put('/kategori/:nama', (req, res) => {
+  r.put('/kategori/:nama', async (req, res) => {
     const nama = req.params.nama;
     if (!KATEGORI.includes(nama)) throw notFound('Kategori tidak ditemukan');
     const b = req.body || {};
-    const cur = getKategoriInfo(db)[nama] || {};
+    const cur = (await getKategoriInfo(db))[nama] || {};
     const contoh = b.contoh !== undefined ? optString(b, 'contoh', { max: 200 }) : cur.contoh || null;
     const syarat = b.syarat !== undefined ? optString(b, 'syarat', { max: 200 }) : cur.syarat || null;
     const harga_tampil =
       b.harga_tampil !== undefined ? optString(b, 'harga_tampil', { max: 40 }) : cur.harga_tampil || null;
-    db.prepare(
+    await db.prepare(
       'INSERT INTO waste_categories (nama, contoh, syarat, harga_tampil) VALUES (?,?,?,?) ON CONFLICT(nama) DO UPDATE SET contoh = excluded.contoh, syarat = excluded.syarat, harga_tampil = excluded.harga_tampil'
     ).run(nama, contoh, syarat, harga_tampil);
     res.json({ success: true, message: 'Keterangan kategori disimpan', data: { nama, contoh, syarat, harga_tampil } });
@@ -471,9 +475,9 @@ module.exports = (db) => {
     })
   );
 
-  r.get('/pengaturan', (_req, res) => res.json({ success: true, data: getSettings(db) }));
+  r.get('/pengaturan', async (_req, res) => res.json({ success: true, data: await getSettings(db) }));
 
-  r.put('/pengaturan', (req, res) => {
+  r.put('/pengaturan', async (req, res) => {
     const b = req.body || {};
     const allowed = [
       'jadwal_hari', 'jam_buka', 'jam_tutup', 'alamat', 'whatsapp_kontak', 'instagram',
@@ -512,8 +516,8 @@ module.exports = (db) => {
         upd[k] = b[k].trim();
       }
     }
-    setSettings(db, upd);
-    res.json({ success: true, message: 'Pengaturan disimpan', data: getSettings(db) });
+    await setSettings(db, upd);
+    res.json({ success: true, message: 'Pengaturan disimpan', data: await getSettings(db) });
   });
 
   // Ganti kata sandi pengurus yang sedang login
@@ -530,7 +534,7 @@ module.exports = (db) => {
         throw bad('Kata sandi lama salah', { password_lama: 'Kata sandi lama salah' });
       }
       const hash = await bcrypt.hash(baru, config.bcryptRounds);
-      db.prepare('UPDATE users SET password_hash=?, updated_at=? WHERE id=?').run(hash, nowIso(), req.user.id);
+      await db.prepare('UPDATE users SET password_hash=?, updated_at=? WHERE id=?').run(hash, nowIso(), req.user.id);
       res.json({ success: true, message: 'Kata sandi berhasil diperbarui' });
     })
   );
@@ -542,18 +546,18 @@ module.exports = (db) => {
       const nama = reqString(b, 'nama', { max: 100, label: 'Nama' });
       const whatsapp = reqPhone(b);
       const password = reqPassword(b);
-      if (db.prepare('SELECT id FROM users WHERE whatsapp = ?').get(whatsapp)) {
+      if (await db.prepare('SELECT id FROM users WHERE whatsapp = ?').get(whatsapp)) {
         throw new HttpError(409, 'Nomor WhatsApp sudah terdaftar', { whatsapp: 'Sudah terdaftar' });
       }
       const hash = await bcrypt.hash(password, config.bcryptRounds);
       const now = nowIso();
-      const ins = db
+      const ins = await db
         .prepare("INSERT INTO users (role, nama, whatsapp, password_hash, created_at, updated_at) VALUES ('pengurus',?,?,?,?,?)")
         .run(nama, whatsapp, hash, now, now);
       res.status(201).json({
         success: true,
         message: 'Akun pengurus dibuat',
-        data: publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(ins.lastInsertRowid)),
+        data: publicUser(await db.prepare('SELECT * FROM users WHERE id = ?').get(ins.lastInsertRowid)),
       });
     })
   );
@@ -562,7 +566,7 @@ module.exports = (db) => {
   // PENDAFTARAN DARI LANDING PAGE
   // =====================================================================
 
-  r.get('/pendaftaran', (req, res) => {
+  r.get('/pendaftaran', async (req, res) => {
     const status = req.query.status ? String(req.query.status) : 'menunggu';
     if (!['menunggu', 'diproses', 'ditolak', 'semua'].includes(status)) {
       throw bad('Status tidak valid', { status: 'Pilih: menunggu, diproses, ditolak, semua' });
@@ -570,8 +574,8 @@ module.exports = (db) => {
     const paging = parsePaging(req.query, { defaultLimit: 20 });
     const where = status === 'semua' ? '' : 'WHERE g.status = ?';
     const args = status === 'semua' ? [] : [status];
-    const total = db.prepare(`SELECT COUNT(*) AS n FROM registrations g ${where}`).get(...args).n;
-    const items = db
+    const total = (await db.prepare(`SELECT COUNT(*) AS n FROM registrations g ${where}`).get(...args)).n;
+    const items = await db
       .prepare(
         `SELECT g.id, g.nama, g.whatsapp, g.alamat, g.status, g.alasan_tolak, g.diproses_at, g.created_at,
                 u.no_nasabah
@@ -579,12 +583,12 @@ module.exports = (db) => {
          ${where} ORDER BY g.created_at ${status === 'menunggu' ? 'ASC' : 'DESC'}, g.id LIMIT ? OFFSET ?`
       )
       .all(...args, paging.limit, paging.offset);
-    const menunggu = db.prepare("SELECT COUNT(*) AS n FROM registrations WHERE status = 'menunggu'").get().n;
+    const menunggu = (await db.prepare("SELECT COUNT(*) AS n FROM registrations WHERE status = 'menunggu'").get()).n;
     res.json({ success: true, data: { items, menunggu, pagination: pagination(paging, total) } });
   });
 
-  const findPendaftaran = (id) => {
-    const g = db.prepare('SELECT * FROM registrations WHERE id = ?').get(Number(id));
+  const findPendaftaran = async (id) => {
+    const g = await db.prepare('SELECT * FROM registrations WHERE id = ?').get(Number(id));
     if (!g) throw notFound('Pendaftaran tidak ditemukan');
     if (g.status !== 'menunggu') throw new HttpError(409, `Pendaftaran sudah ${g.status}`);
     return g;
@@ -594,7 +598,7 @@ module.exports = (db) => {
   r.post(
     '/pendaftaran/:id/proses',
     wrap(async (req, res) => {
-      const g = findPendaftaran(req.params.id);
+      const g = await findPendaftaran(req.params.id);
       const b = req.body || {};
       const password = tempPassword();
       const u = await createNasabah(db, {
@@ -605,13 +609,13 @@ module.exports = (db) => {
         rw: optString(b, 'rw', { max: 3 }) || '05',
         alamat: optString(b, 'alamat', { max: 255 }) || g.alamat,
       });
-      const upd = db
+      const upd = await db
         .prepare(
           "UPDATE registrations SET status = 'diproses', user_id = ?, diproses_oleh = ?, diproses_at = ? WHERE id = ? AND status = 'menunggu'"
         )
         .run(u.id, req.user.id, nowIso(), g.id);
       if (!upd.changes) throw new HttpError(409, 'Pendaftaran sudah diproses');
-      kirimAman(
+      await kirimAman(
         u.whatsapp,
         `Halo ${u.nama}, pendaftaran Anda di Bank Sampah Sakura sudah disetujui.\nNomor nasabah: ${u.no_nasabah}\nKata sandi sementara: ${password}\nSilakan masuk lalu ganti kata sandi di menu Profil.`
       );
@@ -623,10 +627,10 @@ module.exports = (db) => {
     })
   );
 
-  r.post('/pendaftaran/:id/tolak', (req, res) => {
-    const g = findPendaftaran(req.params.id);
+  r.post('/pendaftaran/:id/tolak', async (req, res) => {
+    const g = await findPendaftaran(req.params.id);
     const alasan = reqString(req.body || {}, 'alasan', { max: 255, label: 'Alasan' });
-    db.prepare(
+    await db.prepare(
       "UPDATE registrations SET status = 'ditolak', alasan_tolak = ?, diproses_oleh = ?, diproses_at = ? WHERE id = ? AND status = 'menunggu'"
     ).run(alasan, req.user.id, nowIso(), g.id);
     res.json({ success: true, message: 'Pendaftaran ditolak' });

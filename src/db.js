@@ -1,6 +1,6 @@
-const fs = require('fs');
 const path = require('path');
-const { DatabaseSync } = require('node:sqlite');
+const fs = require('fs');
+const { createClient } = require('@libsql/client');
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
@@ -110,37 +110,98 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 `;
 
-function ensureColumn(db, table, column, ddl) {
-  const ada = db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
-  if (!ada) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
-}
+/**
+ * Pembungkus tipis di atas @libsql/client (Turso / file SQLite lokal).
+ * Antarmukanya sengaja mirip node:sqlite: db.prepare(sql).get/all/run(...args),
+ * tetapi semuanya asinkron (pakai await).
+ */
+class Db {
+  constructor(target, client) {
+    this.target = target; // client atau transaksi
+    this.client = client || target;
+  }
 
-function openDb(dbPath) {
-  if (dbPath !== ':memory:') fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  const db = new DatabaseSync(dbPath);
-  db.exec('PRAGMA foreign_keys = ON;');
-  if (dbPath !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
-  db.exec(SCHEMA);
-  // Migrasi: tambahkan kolom yang belum ada pada database lama
-  ensureColumn(db, 'waste_types', 'kategori', "TEXT NOT NULL DEFAULT 'Lainnya'");
-  ensureColumn(db, 'users', 'notif_pengingat', 'INTEGER NOT NULL DEFAULT 0');
-  ensureColumn(db, 'withdrawals', 'disetujui_at', 'TEXT');
-  ensureColumn(db, 'withdrawals', 'dicairkan_at', 'TEXT');
-  ensureColumn(db, 'waste_categories', 'harga_tampil', 'TEXT');
-  return db;
-}
+  async _run(sql, args) {
+    const rs = await this.target.execute({ sql, args: args.map((a) => (a === undefined ? null : a)) });
+    return rs;
+  }
 
-/** Jalankan fn dalam satu transaksi; rollback otomatis jika error. */
-function transaction(db, fn) {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const result = fn();
-    db.exec('COMMIT');
-    return result;
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
+  prepare(sql) {
+    const toRows = (rs) =>
+      rs.rows.map((row) => Object.fromEntries(rs.columns.map((c, i) => [c, row[i]])));
+    return {
+      get: async (...args) => toRows(await this._run(sql, args))[0],
+      all: async (...args) => toRows(await this._run(sql, args)),
+      run: async (...args) => {
+        const rs = await this._run(sql, args);
+        return {
+          changes: rs.rowsAffected,
+          lastInsertRowid: rs.lastInsertRowid === undefined ? undefined : Number(rs.lastInsertRowid),
+        };
+      },
+    };
+  }
+
+  /** Jalankan satu atau beberapa pernyataan SQL tanpa parameter. */
+  async exec(sql) {
+    if (typeof this.target.executeMultiple === 'function') return this.target.executeMultiple(sql);
+    for (const stmt of sql.split(';').map((x) => x.trim()).filter(Boolean)) await this.target.execute(stmt);
+    return undefined;
+  }
+
+  close() {
+    if (this.client && this.client.close) this.client.close();
   }
 }
 
-module.exports = { openDb, transaction };
+async function ensureColumn(db, table, column, ddl) {
+  const ada = (await db.prepare(`PRAGMA table_info(${table})`).all()).some((c) => c.name === column);
+  if (!ada) await db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+}
+
+/**
+ * Buka database dan pastikan tabel/kolom ada.
+ * target: URL libsql (libsql://... untuk Turso), "file:..." untuk SQLite lokal, atau ":memory:".
+ */
+async function openDb(target, { authToken } = {}) {
+  let url = target;
+  if (!/^(libsql|https?|wss?|file):/.test(url) && url !== ':memory:') {
+    const abs = path.resolve(url);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    url = `file:${abs.replace(/\\/g, '/')}`;
+  }
+  const client = createClient({ url, ...(authToken ? { authToken } : {}) });
+  const db = new Db(client);
+  await db.exec(SCHEMA);
+  // Migrasi: tambahkan kolom yang belum ada pada database lama
+  await ensureColumn(db, 'waste_types', 'kategori', "TEXT NOT NULL DEFAULT 'Lainnya'");
+  await ensureColumn(db, 'users', 'notif_pengingat', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureColumn(db, 'withdrawals', 'disetujui_at', 'TEXT');
+  await ensureColumn(db, 'withdrawals', 'dicairkan_at', 'TEXT');
+  await ensureColumn(db, 'waste_categories', 'harga_tampil', 'TEXT');
+  return db;
+}
+
+/**
+ * Jalankan fn dalam satu transaksi; rollback otomatis jika error.
+ * fn menerima objek db khusus transaksi: pakai itu (bukan db luar) untuk semua query di dalamnya.
+ */
+async function transaction(db, fn) {
+  const tx = await db.client.transaction('write');
+  try {
+    const result = await fn(new Db(tx, db.client));
+    await tx.commit();
+    return result;
+  } catch (err) {
+    try {
+      await tx.rollback();
+    } catch {
+      // abaikan: transaksi mungkin sudah berakhir
+    }
+    throw err;
+  } finally {
+    tx.close();
+  }
+}
+
+module.exports = { openDb, transaction, Db, SCHEMA };

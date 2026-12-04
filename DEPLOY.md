@@ -1,94 +1,95 @@
-# Panduan Deploy Online
+# Panduan Deploy: Vercel + Turso
 
-Backend ini memakai **SQLite (satu file)**. Artinya data hanya aman kalau file database
-disimpan di penyimpanan **permanen** (volume/disk). Itu menentukan pilihan platform:
+Backend ini berjalan sebagai fungsi serverless di **Vercel**, dengan database **Turso** (SQLite online, data permanen).
+Frontend boleh di proyek Vercel lain; keduanya tidak bentrok.
 
-| Platform | Data permanen? | Cocok untuk |
-|---|---|---|
-| **Railway** + Volume | Ya | Demo final project sampai dipakai sungguhan (disarankan) |
-| **Render** paket berbayar + Disk | Ya | Sama seperti di atas |
-| **Render** paket Free | **Tidak** (database terhapus tiap restart / tidur 15 menit) | Demo singkat saja, pakai `SEED_DEMO=true` |
-
-Catatan harga dan batas paket gratis sering berubah; cek halaman resmi platform sebelum memilih.
-
-## 0. Siapkan dulu: taruh kode di GitHub
-
-```bash
-cd backend
-git init
-git add .
-git status          # PASTIKAN .env dan folder data/ TIDAK muncul di daftar
-git commit -m "Backend Bank Sampah Sakura"
-git branch -M main
-git remote add origin https://github.com/USERNAME/NAMA-REPO.git
-git push -u origin main
+```
+Frontend (Vercel) --HTTPS--> Backend (Vercel, folder api/) --> Turso (database)
 ```
 
-Jangan pernah meng-commit `.env`. Rahasia (JWT_SECRET, sandi pengurus) diisi lewat
-pengaturan environment di platform, bukan lewat file.
+Catatan harga dan batas paket gratis sering berubah; cek halaman resmi Vercel dan Turso sebelum memakai.
 
-## 1. Environment variable yang wajib diisi
+## 0. Taruh kode di GitHub
+
+```bash
+git status          # PASTIKAN .env dan folder data/ TIDAK muncul di daftar
+git add .
+git commit -m "Pindah ke Turso + Vercel"
+git push
+```
+
+Jangan pernah meng-commit `.env`. Rahasia diisi lewat pengaturan environment di Vercel.
+
+## 1. Buat database di Turso
+
+1. Daftar di turso.tech (bisa lewat akun GitHub), lalu buat database baru (pilih lokasi terdekat, mis. Singapore).
+2. Di halaman database, salin **URL** (bentuknya `libsql://nama-db-akun.turso.io`).
+3. Buat **token** untuk database itu (menu token/Generate Token) dan salin. Token hanya tampil sekali.
+
+Tabel dibuat otomatis saat backend pertama kali menerima permintaan. Tidak perlu menjalankan SQL manual.
+
+## 2. Environment variable di Vercel
+
+Isi di Vercel: **Project → Settings → Environment Variables**.
 
 | Variabel | Isi |
 |---|---|
-| `JWT_SECRET` | String acak panjang. Buat dengan: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
+| `TURSO_DATABASE_URL` | URL dari Turso (`libsql://...`) |
+| `TURSO_AUTH_TOKEN` | Token dari Turso |
+| `JWT_SECRET` | String acak panjang. Buat: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
 | `PENGURUS_WA` | Nomor WhatsApp pengurus pertama, mis. `081200000000` |
 | `PENGURUS_PASSWORD` | Sandi pengurus pertama (minimal 8 karakter) |
 | `PENGURUS_NAMA` | Nama pengurus |
-| `CORS_ORIGIN` | Alamat frontend, mis. `https://frontend-kamu.vercel.app` (pisahkan koma bila lebih dari satu) |
-| `NODE_ENV` | `production` |
-| `DB_PATH` | Lokasi file database di volume (lihat langkah platform di bawah) |
-| `WA_PROVIDER` | `fonnte` untuk notifikasi WhatsApp sungguhan (bawaan `log`) |
-| `FONNTE_TOKEN` | Token device dari dashboard Fonnte (wajib bila `WA_PROVIDER=fonnte`) |
+| `CORS_ORIGIN` | Alamat frontend, mis. `https://bank-sampah-sakura.vercel.app` (pisahkan koma bila lebih dari satu) |
+| `CRON_SECRET` | String acak untuk melindungi pengingat terjadwal (buat seperti `JWT_SECRET`) |
+| `WA_PROVIDER` | `fonnte` bila WhatsApp sungguhan dipakai (bawaan `log`) |
+| `FONNTE_TOKEN` | Token device Fonnte (wajib bila `WA_PROVIDER=fonnte`) |
+| `WA_DELAY_MS` | `500` (jeda antar pesan pengingat; lihat catatan di bawah) |
 
-Opsional: `SEED_DEMO=true` (isi akun demo Budi/Siti tiap server menyala), `TRUST_PROXY=1`.
+Opsional: `SEED_DEMO=true` untuk akun demo Budi/Siti (hanya untuk demo; hapus setelahnya).
+`NODE_ENV=production` diisi Vercel otomatis. Jangan atur `PORT`.
 
-`PORT` diisi otomatis oleh platform, jangan diatur sendiri.
+## 3. Deploy backend ke Vercel
 
-## 2A. Railway (disarankan)
+1. Di vercel.com pilih **Add New → Project**, impor repo GitHub backend ini. Ini proyek **terpisah** dari proyek frontend.
+2. **Framework Preset**: Other. Biarkan Build/Output kosong. **Root Directory**: kosong (atau `backend` bila `package.json` ada di subfolder).
+3. Isi environment variable (bagian 2), lalu klik **Deploy**.
+4. Vercel memberi alamat seperti `https://nama-backend.vercel.app`.
 
-1. Masuk ke railway.com dengan akun GitHub, pilih **New Project -> Deploy from GitHub repo**, pilih repo-mu.
-   Kalau `package.json` ada di subfolder `backend`, buka **Settings -> Root Directory** dan isi `backend`.
-2. Buka tab **Variables**, isi variabel di atas. Untuk `DB_PATH` isi `/data/bank-sampah.db`.
-3. Tambah penyimpanan permanen: klik **+ New -> Volume**, sambungkan ke service backend, **Mount Path** `/data`.
-4. Buka **Settings -> Networking -> Generate Domain**. Kamu mendapat alamat seperti `https://xxxx.up.railway.app`.
-5. Tunggu deploy selesai (status hijau), lalu uji (bagian 3).
+Kalau environment variable diubah setelah deploy, lakukan **Redeploy** agar berlaku.
 
-Catatan: akun trial Railway memberi kredit terbatas selama masa percobaan, dan volume akun trial dihapus
-setelah kredit habis lewat batas waktu tertentu. Untuk dipakai lebih lama, pakai paket berbayar terendah.
+## 4. Cek setelah deploy
 
-## 2B. Render
+1. `https://ALAMAT-BACKEND/api/health` → `{"success":true,"status":"ok"}`
+2. `https://ALAMAT-BACKEND/api/public/jenis-sampah` → 32 jenis sampah (permintaan pertama agak lambat karena tabel dibuat).
+3. Di Postman, ubah `baseUrl` menjadi `https://ALAMAT-BACKEND/api`, lalu coba **Login pengurus**.
+4. Beri tim frontend alamat `https://ALAMAT-BACKEND/api` sebagai base URL, dan pastikan `CORS_ORIGIN` berisi alamat frontend mereka.
 
-1. Masuk ke render.com, **New -> Web Service**, hubungkan repo GitHub.
-2. Isi:
-   - **Root Directory**: `backend` (jika perlu)
-   - **Build Command**: `npm install`
-   - **Start Command**: `npm start`
-   - **Health Check Path**: `/api/health`
-3. Isi environment variable (bagian 1).
-4. **Paket berbayar + Disk**: tambah **Disk**, Mount Path `/var/data`, lalu `DB_PATH=/var/data/bank-sampah.db`.
-5. **Paket Free**: tidak ada disk. Database kosong lagi setiap server restart atau tidur (setelah 15 menit tanpa
-   akses) dan bangun kembali butuh sekitar 1 menit. Isi `SEED_DEMO=true` agar akun demo selalu ada. Semua
-   nasabah/setoran yang dibuat saat demo akan hilang, dan jadwal/harga yang diubah kembali ke bawaan.
-   **Buka alamatnya beberapa menit sebelum demo** supaya server sudah bangun.
+## 5. Menjalankan lokal
 
-## 3. Cek setelah deploy
+Tanpa `TURSO_DATABASE_URL`, backend memakai file SQLite lokal (`data/bank-sampah.db`) seperti biasa:
 
-1. Buka `https://ALAMAT-KAMU/api/health` -> `{"success":true,"status":"ok"}`
-2. Buka `https://ALAMAT-KAMU/api/public/jenis-sampah` -> 32 jenis sampah.
-3. Di Postman, ubah variabel koleksi `baseUrl` menjadi `https://ALAMAT-KAMU/api`, lalu coba **Login pengurus**.
-4. Beri tim frontend alamat `https://ALAMAT-KAMU/api` sebagai base URL, dan isi `CORS_ORIGIN` dengan alamat frontend mereka.
-   Kalau CORS_ORIGIN diubah, platform akan restart server otomatis.
+```bash
+npm install
+npm start
+```
 
-## 4. Hal yang perlu diketahui
+Untuk mencoba langsung ke Turso dari laptop, isi `TURSO_DATABASE_URL` dan `TURSO_AUTH_TOKEN` di `.env`.
+Untuk memindahkan data lokal yang sudah ada ke Turso, hubungi pengembang (perlu skrip impor sekali jalan).
 
-- **Lupa kata sandi**: kode reset hanya tampil di respons saat `NODE_ENV` bukan `production` dan WhatsApp sungguhan
-  belum aktif. Untuk produksi, aktifkan notifikasi (`WA_PROVIDER=fonnte` dan `FONNTE_TOKEN`, lihat README) supaya kode
-  sampai lewat WhatsApp. Tanpa itu, pengurus tetap bisa mereset sandi nasabah lewat
-  `POST /api/pengurus/nasabah/:id/reset-password`.
-- **Pengingat jadwal setor** dijalankan oleh server sendiri (dicek tiap 10 menit), jadi server harus menyala terus.
-  Di hosting yang tidur saat sepi (mis. Render Free) pengingat bisa terlewat.
-- **Backup**: unduh file database secara berkala dari volume, atau gunakan fitur backup volume platform.
-  Ekspor rekap CSV dari panel pengurus juga bisa dipakai sebagai cadangan data setoran.
-- **Satu instance saja**: SQLite tidak cocok untuk beberapa server sekaligus. Jangan menaikkan jumlah instance.
+## 6. Hal yang perlu diketahui
+
+- **Pengingat jadwal setor** dijalankan Vercel Cron setiap hari pukul 10:00 UTC (17:00 WIB), lewat `GET /api/cron/pengingat`.
+  Paket Hobby Vercel hanya mengizinkan cron sekali sehari dan waktunya bisa meleset dalam satu jam. Fungsi dibatasi 60 detik,
+  jadi dengan jeda `WA_DELAY_MS=500` kira-kira maksimal 100 penerima per hari. Untuk lebih banyak, naikkan paket atau kirim lewat fitur
+  pesan massal Fonnte.
+  Cara uji manual: `curl -H "Authorization: Bearer CRON_SECRET" https://ALAMAT-BACKEND/api/cron/pengingat`.
+- **Batas percobaan login** dihitung per instance fungsi, jadi kurang ketat dibanding server tunggal. Gunakan sandi kuat.
+- **Notifikasi WhatsApp** dikirim sebelum respons dikembalikan (agar tidak hilang saat fungsi dibekukan), sehingga aksi yang memicu
+  notifikasi bisa terasa 1-2 detik lebih lambat.
+- **Lupa kata sandi**: di produksi kode reset hanya sampai lewat WhatsApp (aktifkan Fonnte). Tanpa itu, pengurus tetap bisa mereset sandi
+  nasabah lewat `POST /api/pengurus/nasabah/:id/reset-password`.
+- **Backup**: Turso menyediakan fitur backup/point-in-time pada paket tertentu; ekspor rekap CSV dari panel pengurus juga bisa
+  dipakai sebagai cadangan data setoran.
 - **Ganti sandi pengurus** setelah deploy lewat `PUT /api/pengurus/password`.
+- Paket Hobby Vercel ditujukan untuk penggunaan non-komersial; baca ketentuan terbarunya.

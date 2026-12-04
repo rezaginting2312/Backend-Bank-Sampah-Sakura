@@ -23,7 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const placeholder = (v) => !v || /[[\]]/.test(v);
 
 async function kirimPengingat(db, now = new Date(), { kirimFn = kirim, delayMs = config.waDelayMs } = {}) {
-  const s = getSettings(db);
+  const s = await getSettings(db);
   const hari = parseHari(s.jadwal_hari);
   if (!hari.length) return { terkirim: 0, alasan: 'hari setor belum diisi' };
 
@@ -39,7 +39,7 @@ async function kirimPengingat(db, now = new Date(), { kirimFn = kirim, delayMs =
   const tanggal = besok.toISOString().slice(0, 10);
   if (s.pengingat_terakhir === tanggal) return { terkirim: 0, alasan: 'sudah dikirim' };
   // Tandai dulu: bila proses mati di tengah jalan, pesan tidak dikirim ulang ke yang sudah menerima
-  setSettings(db, { pengingat_terakhir: tanggal });
+  await setSettings(db, { pengingat_terakhir: tanggal });
 
   const jam = !placeholder(s.jam_buka) && !placeholder(s.jam_tutup) ? `, pukul ${s.jam_buka}-${s.jam_tutup}` : '';
   const lokasi = !placeholder(s.alamat) ? ` di ${s.alamat}` : '';
@@ -47,7 +47,7 @@ async function kirimPengingat(db, now = new Date(), { kirimFn = kirim, delayMs =
     `Pengingat: besok (${NAMA_HARI[besok.getUTCDay()]}, ${tanggal}) jadwal setor Bank Sampah Sakura${jam}${lokasi}. ` +
     'Jangan lupa bawa sampah yang sudah dipilah. Matikan pengingat ini di menu Profil.';
 
-  const penerima = db
+  const penerima = await db
     .prepare("SELECT whatsapp FROM users WHERE role = 'nasabah' AND aktif = 1 AND notif_pengingat = 1")
     .all();
   let terkirim = 0;

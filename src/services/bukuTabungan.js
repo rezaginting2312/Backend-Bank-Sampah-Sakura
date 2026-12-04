@@ -5,8 +5,8 @@ const rupiah = (n) => `Rp ${Number(n).toLocaleString('id-ID')}`;
 const STATUS = { diajukan: 'Diajukan', disetujui: 'Disetujui', dicairkan: 'Dicairkan', ditolak: 'Ditolak' };
 
 /** Susun mutasi (setoran = kredit, penarikan = debet) berurutan beserta saldo berjalan. */
-function buildLedger(db, userId) {
-  const deposits = db
+async function buildLedger(db, userId) {
+  const deposits = (await db
     .prepare(
       `SELECT d.id, d.tanggal, d.created_at, d.total_nilai,
               GROUP_CONCAT(w.nama || ' ' || i.berat_kg || ' kg', ', ') AS ket
@@ -15,12 +15,12 @@ function buildLedger(db, userId) {
        JOIN waste_types w ON w.id = i.waste_type_id
        WHERE d.user_id = ? GROUP BY d.id`
     )
-    .all(userId)
+    .all(userId))
     .map((d) => ({ tanggal: d.tanggal, at: d.created_at, ket: `Setoran: ${d.ket}`, kredit: d.total_nilai, debet: 0 }));
 
-  const withdrawals = db
+  const withdrawals = (await db
     .prepare("SELECT * FROM withdrawals WHERE user_id = ? AND status != 'ditolak'")
-    .all(userId)
+    .all(userId))
     .map((w) => ({
       tanggal: w.created_at.slice(0, 10),
       at: w.created_at,
@@ -35,7 +35,10 @@ function buildLedger(db, userId) {
 }
 
 /** Menulis buku tabungan PDF ke stream (mis. response Express). */
-function streamBukuTabungan(db, user, out) {
+async function streamBukuTabungan(db, user, out) {
+  // Ambil semua data dulu, baru mulai menulis ke stream (bila gagal, respons error masih bisa dikirim)
+  const ledger = await buildLedger(db, user.id);
+  const saldoAkhir = await getSaldo(db, user.id);
   const doc = new PDFDocument({ size: 'A4', margin: 40 });
   doc.pipe(out);
 
@@ -61,7 +64,7 @@ function streamBukuTabungan(db, user, out) {
   };
 
   let y = header(doc.y);
-  for (const r of buildLedger(db, user.id)) {
+  for (const r of ledger) {
     const ketHeight = doc.heightOfString(r.ket, { width: 196, fontSize: 9 });
     if (y + ketHeight > 780) {
       doc.addPage();
@@ -81,7 +84,7 @@ function streamBukuTabungan(db, user, out) {
     y = 40;
   }
   doc.moveTo(40, y).lineTo(555, y).stroke();
-  doc.font('Helvetica-Bold').fontSize(11).text(`Saldo saat ini: ${rupiah(getSaldo(db, user.id))}`, 40, y + 8);
+  doc.font('Helvetica-Bold').fontSize(11).text(`Saldo saat ini: ${rupiah(saldoAkhir)}`, 40, y + 8);
   doc.end();
 }
 

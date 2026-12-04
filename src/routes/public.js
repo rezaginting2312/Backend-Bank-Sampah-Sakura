@@ -3,16 +3,16 @@ const rateLimit = require('express-rate-limit');
 const config = require('../config');
 const { listJenis, groupKategori, getKategoriInfo, KATEGORI } = require('../services/harga');
 const { getSettings } = require('../services/settings');
-const { HttpError, bad, round2, nowIso, wrap, reqString, optString, reqPhone } = require('../utils');
+const { HttpError, bad, round2, nowIso, wrap, reqString, optString, reqPhone, asyncRouter } = require('../utils');
 const { kirimAman } = require('../services/notifier');
 
 /** Endpoint tanpa login: landing page (Tentang, Jenis Sampah, Jadwal & Lokasi, footer). */
 module.exports = (db) => {
-  const r = express.Router();
+  const r = asyncRouter();
 
   // Info footer + jadwal & lokasi
-  r.get('/info', (_req, res) => {
-    const s = getSettings(db);
+  r.get('/info', async (_req, res) => {
+    const s = await getSettings(db);
     res.json({
       success: true,
       data: {
@@ -27,22 +27,22 @@ module.exports = (db) => {
   });
 
   // Daftar jenis sampah + harga terbaru
-  r.get('/jenis-sampah', (req, res) => {
+  r.get('/jenis-sampah', async (req, res) => {
     const kategori = req.query.kategori ? String(req.query.kategori) : null;
     if (kategori && !KATEGORI.includes(kategori)) {
       throw bad('Kategori tidak valid', { kategori: `Pilih: ${KATEGORI.join(', ')}` });
     }
-    res.json({ success: true, data: listJenis(db, { kategori }) });
+    res.json({ success: true, data: await listJenis(db, { kategori }) });
   });
 
   // Jenis sampah dikelompokkan per kategori + rentang harga (untuk kartu harga di landing/halaman harga)
-  r.get('/kategori', (_req, res) => {
-    res.json({ success: true, data: groupKategori(listJenis(db), getKategoriInfo(db)) });
+  r.get('/kategori', async (_req, res) => {
+    res.json({ success: true, data: groupKategori(await listJenis(db), await getKategoriInfo(db)) });
   });
 
   // Kalkulator "Hitung estimasi"
-  r.post('/estimasi', (req, res) => {
-    const jenis = db
+  r.post('/estimasi', async (req, res) => {
+    const jenis = await db
       .prepare('SELECT * FROM waste_types WHERE id = ? AND aktif = 1')
       .get(Number(req.body.jenis_id));
     const berat = Number(req.body.berat_kg);
@@ -62,15 +62,15 @@ module.exports = (db) => {
   });
 
   // Angka ringkas untuk landing page, dihitung dari data nyata
-  r.get('/statistik', (_req, res) => {
-    const s = getSettings(db);
-    const nasabah = db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'nasabah' AND aktif = 1").get().n;
-    const dep = db
+  r.get('/statistik', async (_req, res) => {
+    const s = await getSettings(db);
+    const nasabah = (await db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'nasabah' AND aktif = 1").get()).n;
+    const dep = await db
       .prepare('SELECT COUNT(*) AS n, COALESCE(SUM(total_berat),0) AS kg, COALESCE(SUM(total_nilai),0) AS rp FROM deposits')
       .get();
-    const cair = db
+    const cair = (await db
       .prepare("SELECT COALESCE(SUM(jumlah),0) AS rp FROM withdrawals WHERE status = 'dicairkan'")
-      .get().rp;
+      .get()).rp;
     res.json({
       success: true,
       data: {
@@ -93,7 +93,7 @@ module.exports = (db) => {
         legacyHeaders: false,
         message: { success: false, message: 'Terlalu banyak pengajuan, coba lagi nanti' },
       })
-    : (_req, _res, next) => next();
+    : async (_req, _res, next) => next();
 
   r.post(
     '/pendaftaran',
@@ -103,18 +103,18 @@ module.exports = (db) => {
       const nama = reqString(b, 'nama', { max: 100, label: 'Nama lengkap' });
       const whatsapp = reqPhone(b);
       const alamat = optString(b, 'alamat', { max: 255 });
-      if (db.prepare('SELECT 1 FROM users WHERE whatsapp = ?').get(whatsapp)) {
+      if (await db.prepare('SELECT 1 FROM users WHERE whatsapp = ?').get(whatsapp)) {
         throw new HttpError(409, 'Nomor WhatsApp sudah terdaftar. Silakan masuk.', { whatsapp: 'Sudah terdaftar' });
       }
-      if (db.prepare("SELECT 1 FROM registrations WHERE whatsapp = ? AND status = 'menunggu'").get(whatsapp)) {
+      if (await db.prepare("SELECT 1 FROM registrations WHERE whatsapp = ? AND status = 'menunggu'").get(whatsapp)) {
         throw new HttpError(409, 'Pendaftaran dengan nomor ini sudah diajukan dan sedang menunggu pengurus', {
           whatsapp: 'Sudah diajukan',
         });
       }
-      db.prepare('INSERT INTO registrations (nama, whatsapp, alamat, created_at) VALUES (?, ?, ?, ?)').run(
+      await db.prepare('INSERT INTO registrations (nama, whatsapp, alamat, created_at) VALUES (?, ?, ?, ?)').run(
         nama, whatsapp, alamat, nowIso()
       );
-      kirimAman(whatsapp, `Halo ${nama}, pendaftaran Anda di Bank Sampah Sakura sudah kami terima. Pengurus akan menghubungi Anda untuk membuatkan buku tabungan.`);
+      await kirimAman(whatsapp, `Halo ${nama}, pendaftaran Anda di Bank Sampah Sakura sudah kami terima. Pengurus akan menghubungi Anda untuk membuatkan buku tabungan.`);
       res.status(201).json({
         success: true,
         message: 'Pendaftaran terkirim. Pengurus akan menghubungi Anda lewat WhatsApp.',

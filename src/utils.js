@@ -1,3 +1,5 @@
+const express = require('express');
+
 class HttpError extends Error {
   constructor(status, message, errors) {
     super(message);
@@ -89,10 +91,33 @@ function reqPhone(body, field = 'whatsapp') {
   return p;
 }
 
+/**
+ * Router Express yang menangkap error dari handler async (Express 4 tidak melakukannya sendiri),
+ * sehingga `throw` di handler async tetap sampai ke penangan error.
+ */
+function asyncRouter() {
+  const r = express.Router();
+  const wrapFn = (fn) =>
+    typeof fn === 'function' && fn.length < 4
+      ? (req, res, next) => {
+          try {
+            Promise.resolve(fn(req, res, next)).catch(next);
+          } catch (e) {
+            next(e);
+          }
+        }
+      : fn;
+  for (const m of ['get', 'post', 'put', 'patch', 'delete', 'use']) {
+    const orig = r[m].bind(r);
+    r[m] = (...args) => orig(...args.map((a) => (Array.isArray(a) ? a.map(wrapFn) : wrapFn(a))));
+  }
+  return r;
+}
+
 const bool = (v) => (v === true || v === 1 || v === '1' || v === 'true' ? 1 : 0);
 
 module.exports = {
   HttpError, bad, notFound, wrap, nowIso, todayWIB, isValidDate, monthRange,
   normalizePhone, parsePaging, pagination, round2, round3,
-  reqString, optString, reqPassword, reqPhone, bool,
+  reqString, optString, reqPassword, reqPhone, bool, asyncRouter,
 };

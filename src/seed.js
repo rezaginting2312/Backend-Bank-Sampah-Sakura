@@ -49,33 +49,35 @@ const JENIS_CONTOH_LAMA = ['Plastik', 'Kertas & kardus', 'Kaca', 'Logam & kaleng
  * Samakan tabel jenis sampah dengan daftar harga di atas.
  * Aman dijalankan berulang: harga yang berubah dicatat sebagai harga sebelumnya.
  */
-function syncJenis(db) {
+async function syncJenis(db) {
   const now = nowIso();
   const hasil = { baru: 0, diubah: 0, dinonaktifkan: 0 };
-  transaction(db, () => {
-    const find = db.prepare('SELECT * FROM waste_types WHERE nama = ? COLLATE NOCASE');
-    const ins = db.prepare(
-      `INSERT INTO waste_types (nama, kategori, harga_per_kg, urutan, harga_diubah_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    );
-    JENIS.forEach(([nama, harga], i) => {
-      const ada = find.get(nama);
+  await transaction(db, async (tx) => {
+    for (const [i, [nama, harga]] of JENIS.entries()) {
+      const ada = await tx.prepare('SELECT * FROM waste_types WHERE nama = ? COLLATE NOCASE').get(nama);
       if (!ada) {
-        ins.run(nama, kategoriDari(nama), harga, i + 1, now, now, now);
+        await tx
+          .prepare(
+            `INSERT INTO waste_types (nama, kategori, harga_per_kg, urutan, harga_diubah_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(nama, kategoriDari(nama), harga, i + 1, now, now, now);
         hasil.baru += 1;
-        return;
+        continue;
       }
       const berubah = ada.harga_per_kg !== harga;
-      db.prepare(
-        `UPDATE waste_types SET harga_per_kg=?, harga_sebelumnya=?, harga_diubah_at=?, urutan=?, kategori=?, aktif=1, updated_at=? WHERE id=?`
-      ).run(harga, berubah ? ada.harga_per_kg : ada.harga_sebelumnya, berubah ? now : ada.harga_diubah_at, i + 1, kategoriDari(nama), now, ada.id);
+      await tx
+        .prepare(
+          `UPDATE waste_types SET harga_per_kg=?, harga_sebelumnya=?, harga_diubah_at=?, urutan=?, kategori=?, aktif=1, updated_at=? WHERE id=?`
+        )
+        .run(harga, berubah ? ada.harga_per_kg : ada.harga_sebelumnya, berubah ? now : ada.harga_diubah_at, i + 1, kategoriDari(nama), now, ada.id);
       if (berubah) hasil.diubah += 1;
-    });
+    }
 
     const baru = new Set(JENIS.map(([n]) => n.toLowerCase()));
     for (const nama of JENIS_CONTOH_LAMA) {
       if (baru.has(nama.toLowerCase())) continue;
-      const r = db.prepare('UPDATE waste_types SET aktif = 0, updated_at = ? WHERE nama = ? AND aktif = 1').run(now, nama);
+      const r = await tx.prepare('UPDATE waste_types SET aktif = 0, updated_at = ? WHERE nama = ? AND aktif = 1').run(now, nama);
       hasil.dinonaktifkan += Number(r.changes);
     }
   });
@@ -86,27 +88,27 @@ async function seed(db, { demo = false } = {}) {
   const now = nowIso();
 
   // Isi jenis sampah hanya pada database kosong, supaya perubahan dari panel pengurus tidak tertimpa
-  if (db.prepare('SELECT COUNT(*) AS n FROM waste_types').get().n === 0) syncJenis(db);
+  if ((await db.prepare('SELECT COUNT(*) AS n FROM waste_types').get()).n === 0) await syncJenis(db);
 
-  if (!db.prepare('SELECT COUNT(*) AS n FROM settings').get().n) setSettings(db, DEFAULTS);
+  if (!(await db.prepare('SELECT COUNT(*) AS n FROM settings').get()).n) await setSettings(db, DEFAULTS);
 
   const wa = normalizePhone(process.env.PENGURUS_WA || '081200000000');
   const pwd = process.env.PENGURUS_PASSWORD || 'pengurus123';
-  let pengurus = db.prepare("SELECT * FROM users WHERE role = 'pengurus' AND whatsapp = ?").get(wa);
+  let pengurus = await db.prepare("SELECT * FROM users WHERE role = 'pengurus' AND whatsapp = ?").get(wa);
   if (!pengurus) {
     const hash = await bcrypt.hash(pwd, config.bcryptRounds);
-    const r = db
+    const r = await db
       .prepare(
         `INSERT INTO users (role, nama, whatsapp, password_hash, rt, rw, created_at, updated_at)
          VALUES ('pengurus', ?, ?, ?, '01', '05', ?, ?)`
       )
       .run(process.env.PENGURUS_NAMA || 'Pengurus Bank Sampah', wa, hash, now, now);
-    pengurus = db.prepare('SELECT * FROM users WHERE id = ?').get(r.lastInsertRowid);
-    console.log(`Akun pengurus dibuat -> WhatsApp: ${wa}  sandi: ${pwd}  (segera ganti!)`);
+    pengurus = await db.prepare('SELECT * FROM users WHERE id = ?').get(r.lastInsertRowid);
+    console.log(config.env === "production" ? `Akun pengurus dibuat -> WhatsApp: ${wa}` : `Akun pengurus dibuat -> WhatsApp: ${wa}  sandi: ${pwd}  (segera ganti!)`);
   }
 
   if (demo) {
-    const exist = db.prepare('SELECT * FROM users WHERE whatsapp = ?').get('6281211110001');
+    const exist = await db.prepare('SELECT * FROM users WHERE whatsapp = ?').get('6281211110001');
     if (!exist) {
       const budi = await createNasabah(db, {
         nama: 'Budi Santoso', whatsapp: '6281211110001', password: 'nasabah123', rt: '03', rw: '05',
@@ -116,14 +118,14 @@ async function seed(db, { demo = false } = {}) {
         nama: 'Siti Aminah', whatsapp: '6281211110002', password: 'nasabah123', rt: '04', rw: '05',
         alamat: 'Jl. Melati No. 12',
       });
-      const id = (n) => db.prepare('SELECT id FROM waste_types WHERE nama = ?').get(n).id;
-      createDeposit(db, {
+      const id = async (n) => (await db.prepare('SELECT id FROM waste_types WHERE nama = ?').get(n)).id;
+      await createDeposit(db, {
         nasabahId: budi.id, petugasId: pengurus.id,
-        items: [{ jenis_id: id('Gelas bersih'), berat_kg: 2.5 }, { jenis_id: id('Kardus'), berat_kg: 4 }],
+        items: [{ jenis_id: await id('Gelas bersih'), berat_kg: 2.5 }, { jenis_id: await id('Kardus'), berat_kg: 4 }],
       });
-      createDeposit(db, {
+      await createDeposit(db, {
         nasabahId: budi.id, petugasId: pengurus.id,
-        items: [{ jenis_id: id('Beling/kaca'), berat_kg: 3 }],
+        items: [{ jenis_id: await id('Beling/kaca'), berat_kg: 3 }],
       });
       console.log('Data demo dibuat -> Budi: 081211110001 / nasabah123, Siti: 081211110002 / nasabah123');
     }
@@ -133,16 +135,18 @@ async function seed(db, { demo = false } = {}) {
 module.exports = { seed, syncJenis, JENIS, KATEGORI_JENIS };
 
 if (require.main === module) {
-  const db = openDb(config.dbPath);
-  if (process.argv.includes('--harga')) {
-    const h = syncJenis(db);
-    console.log(`Harga disinkronkan: ${h.baru} jenis baru, ${h.diubah} harga berubah, ${h.dinonaktifkan} jenis contoh lama dinonaktifkan.`);
-  } else {
-    seed(db, { demo: process.argv.includes('--demo') })
-      .then(() => console.log('Seed selesai.'))
-      .catch((e) => {
-        console.error(e);
-        process.exit(1);
-      });
-  }
+  (async () => {
+    const db = await openDb(config.dbUrl, { authToken: config.dbAuthToken });
+    if (process.argv.includes('--harga')) {
+      const h = await syncJenis(db);
+      console.log(`Harga disinkronkan: ${h.baru} jenis baru, ${h.diubah} harga berubah, ${h.dinonaktifkan} jenis contoh lama dinonaktifkan.`);
+    } else {
+      await seed(db, { demo: process.argv.includes('--demo') });
+      console.log('Seed selesai.');
+    }
+    db.close();
+  })().catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });
 }

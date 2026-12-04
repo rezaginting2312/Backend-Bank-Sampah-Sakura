@@ -4,8 +4,8 @@ const { transaction } = require('../db');
 const { HttpError, nowIso } = require('../utils');
 
 /** Nomor nasabah berurutan: NS-0001, NS-0002, ... */
-function nextNoNasabah(db) {
-  const row = db
+async function nextNoNasabah(db) {
+  const row = await db
     .prepare("SELECT no_nasabah FROM users WHERE role = 'nasabah' ORDER BY id DESC LIMIT 1")
     .get();
   const last = row ? parseInt(row.no_nasabah.replace(/\D/g, ''), 10) : 0;
@@ -13,21 +13,21 @@ function nextNoNasabah(db) {
 }
 
 async function createNasabah(db, { nama, whatsapp, password, rt, rw, alamat }) {
-  const exists = db.prepare('SELECT id FROM users WHERE whatsapp = ?').get(whatsapp);
+  const exists = await db.prepare('SELECT id FROM users WHERE whatsapp = ?').get(whatsapp);
   if (exists) {
     throw new HttpError(409, 'Nomor WhatsApp sudah terdaftar', { whatsapp: 'Nomor sudah terdaftar' });
   }
   const hash = await bcrypt.hash(password, config.bcryptRounds);
   const now = nowIso();
-  return transaction(db, () => {
-    const no = nextNoNasabah(db);
-    const r = db
+  return await transaction(db, async (tx) => {
+    const no = await nextNoNasabah(tx);
+    const r = await tx
       .prepare(
         `INSERT INTO users (role, no_nasabah, nama, whatsapp, password_hash, rt, rw, alamat, created_at, updated_at)
          VALUES ('nasabah', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(no, nama, whatsapp, hash, rt || null, rw || '05', alamat || null, now, now);
-    return db.prepare('SELECT * FROM users WHERE id = ?').get(r.lastInsertRowid);
+    return await tx.prepare('SELECT * FROM users WHERE id = ?').get(r.lastInsertRowid);
   });
 }
 
