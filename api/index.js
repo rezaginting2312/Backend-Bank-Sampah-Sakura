@@ -6,7 +6,7 @@
 const config = require('../src/config');
 const { openDb } = require('../src/db');
 const { seed } = require('../src/seed');
-const { createApp } = require('../src/app');
+const { createApp } = require('../src/createApp');
 
 let appPromise = null;
 

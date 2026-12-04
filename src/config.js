@@ -18,14 +18,20 @@ if (waProvider === 'fonnte' && !process.env.FONNTE_TOKEN) {
 
 // Database: Turso (libsql://...) bila TURSO_DATABASE_URL diisi, selain itu file SQLite lokal (DB_PATH)
 const dbPath = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'bank-sampah.db');
-const dbUrl = process.env.TURSO_DATABASE_URL || dbPath;
-if (process.env.VERCEL && !process.env.TURSO_DATABASE_URL) {
+// Bersihkan spasi/enter/tanda kutip yang sering ikut tertempel saat menyalin nilai ke dashboard hosting
+const bersih = (v) => (v || '').trim().replace(/^["']+|["']+$/g, '').trim();
+const tursoUrl = bersih(process.env.TURSO_DATABASE_URL);
+if (tursoUrl && !/^(libsql|https?|wss?):\/\/[^\s/]+/.test(tursoUrl)) {
+  throw new Error('TURSO_DATABASE_URL tidak valid: harus berbentuk libsql://nama-db-akun.turso.io (tanpa spasi atau tanda kutip)');
+}
+const dbUrl = tursoUrl || dbPath;
+if (process.env.VERCEL && !tursoUrl) {
   throw new Error('TURSO_DATABASE_URL wajib diisi di Vercel (disk Vercel tidak permanen)');
 }
 
 module.exports = {
   dbUrl,
-  dbAuthToken: process.env.TURSO_AUTH_TOKEN || '',
+  dbAuthToken: bersih(process.env.TURSO_AUTH_TOKEN),
   cronSecret: process.env.CRON_SECRET || '',
   env,
   waProvider,

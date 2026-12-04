@@ -1,6 +1,6 @@
 const config = require('./config');
 const { openDb } = require('./db');
-const { createApp } = require('./app');
+const { createApp } = require('./createApp');
 const { seed } = require('./seed');
 const { kirimPengingat } = require('./services/pengingat');
 

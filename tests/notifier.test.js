@@ -61,7 +61,7 @@ before(async () => {
   process.env.WA_API_URL = `http://127.0.0.1:${mock.address().port}/send`;
 
   const { openDb } = require('../src/db');
-  const { createApp } = require('../src/app');
+  const { createApp } = require('../src/createApp');
   const { seed } = require('../src/seed');
   db = await openDb(':memory:');
   await seed(db);

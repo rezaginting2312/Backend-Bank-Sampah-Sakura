@@ -3,7 +3,7 @@ process.env.NODE_ENV = 'test';
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { openDb } = require('../src/db');
-const { createApp } = require('../src/app');
+const { createApp } = require('../src/createApp');
 const { seed } = require('../src/seed');
 
 let server;
@@ -611,4 +611,10 @@ test('cron pengingat: butuh CRON_SECRET', async () => {
   } finally {
     config.cronSecret = '';
   }
+});
+
+test('halaman utama menjawab, bukan error', async () => {
+  const res = await fetch(`${base}/`);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).success, true);
 });

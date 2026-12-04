@@ -14,6 +14,9 @@ function createApp(db) {
   app.use(cors({ origin: config.corsOrigin === '*' ? true : config.corsOrigin.split(',') }));
   app.use(express.json({ limit: '100kb' }));
 
+  app.get('/', (_req, res) =>
+    res.json({ success: true, message: 'Bank Sampah Sakura API berjalan. Cek /api/health atau /api/public/info.' })
+  );
   app.get('/api/health', (_req, res) => res.json({ success: true, status: 'ok' }));
 
   // Dipanggil Vercel Cron (dan bisa dicoba manual) untuk pengingat jadwal setor.
