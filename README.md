@@ -20,7 +20,7 @@ Saat pertama jalan, server otomatis membuat tabel, 32 jenis sampah dengan harga 
 
 Akun demo (`seed:demo`): nasabah `081211110001` / `nasabah123`.
 
-> Mau dipasang online? Lihat **DEPLOY.md**.
+
 
 ## Format respons
 
