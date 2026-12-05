@@ -6,7 +6,7 @@ const { HttpError, nowIso } = require('../utils');
 /** Nomor nasabah berurutan: NS-0001, NS-0002, ... */
 async function nextNoNasabah(db) {
   const row = await db
-    .prepare("SELECT no_nasabah FROM users WHERE role = 'nasabah' ORDER BY id DESC LIMIT 1")
+    .prepare("SELECT no_nasabah FROM users WHERE role = 'nasabah' AND no_nasabah IS NOT NULL ORDER BY id DESC LIMIT 1")
     .get();
   const last = row ? parseInt(row.no_nasabah.replace(/\D/g, ''), 10) : 0;
   return `NS-${String(last + 1).padStart(4, '0')}`;
