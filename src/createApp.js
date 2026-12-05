@@ -35,6 +35,9 @@ function createApp(db) {
     }
   });
 
+  // Lapisan kontrak frontend SakuraCycle (lihat src/kontrak). Dipasang dulu; format lama Reza diteruskan ke route di bawah.
+  app.use('/api', require('./kontrak')(db));
+
   app.use('/api/auth', require('./routes/auth')(db));
   app.use('/api/public', require('./routes/public')(db));
   app.use('/api/nasabah', require('./routes/nasabah')(db));
