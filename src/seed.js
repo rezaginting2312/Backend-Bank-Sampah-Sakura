@@ -14,6 +14,7 @@ const { nowIso, normalizePhone } = require('./utils');
 const { setSettings, DEFAULTS } = require('./services/settings');
 const { createNasabah } = require('./services/nasabah');
 const { createDeposit } = require('./services/setoran');
+const { seedKontrak } = require('./kontrak/seed');
 
 // [nama, harga per kg] sesuai urutan di daftar harga
 const JENIS = [
@@ -91,6 +92,9 @@ async function seed(db, { demo = false } = {}) {
   if ((await db.prepare('SELECT COUNT(*) AS n FROM waste_types').get()).n === 0) await syncJenis(db);
 
   if (!(await db.prepare('SELECT COUNT(*) AS n FROM settings').get()).n) await setSettings(db, DEFAULTS);
+
+  // Data awal lapisan kontrak frontend: akun admin, konten beranda, fakta jadwal & kontak
+  await seedKontrak(db);
 
   const wa = normalizePhone(process.env.PENGURUS_WA || '081200000000');
   const pwd = process.env.PENGURUS_PASSWORD || 'pengurus123';

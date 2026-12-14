@@ -1,6 +1,7 @@
 const path = require('path');
 const fs = require('fs');
 const { createClient } = require('@libsql/client');
+const { migrasiKontrak } = require('./kontrak/migrasi');
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
@@ -179,6 +180,8 @@ async function openDb(target, { authToken } = {}) {
   await ensureColumn(db, 'withdrawals', 'disetujui_at', 'TEXT');
   await ensureColumn(db, 'withdrawals', 'dicairkan_at', 'TEXT');
   await ensureColumn(db, 'waste_categories', 'harga_tampil', 'TEXT');
+  // Tambahan untuk lapisan kontrak frontend (admin, status pendaftar, konten, upload)
+  await migrasiKontrak(db);
   return db;
 }
 

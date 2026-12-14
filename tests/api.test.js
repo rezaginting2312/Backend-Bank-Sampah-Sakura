@@ -579,7 +579,7 @@ test('statistik publik, lokasi & pengaturan baru', async () => {
   assert.equal(ok.status, 200);
   const info = await api('GET', '/api/public/info');
   assert.equal(info.data.lokasi.peta_url, 'https://maps.google.com/?q=srengseng');
-  assert.equal(info.data.lokasi.tempat, 'Pos Sekretariat RW 05 Srengseng Sawah');
+  assert.equal(info.data.lokasi.tempat, 'Balai Warga Bank Sampah Sakura RW 05'); // diisi seed kontrak (fakta RW 05)
   assert.equal(info.data.kontak.website, 'https://example.com');
   assert.equal((await api('GET', '/api/public/statistik')).data.tahun_mulai, 2024);
 });
